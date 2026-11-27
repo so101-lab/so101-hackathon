@@ -1,0 +1,326 @@
+[
+  {
+    "condition": "A",
+    "round": 1,
+    "runs": 3,
+    "likeness": 5.33,
+    "line_quality": 2.67,
+    "strokes": 9.33,
+    "blots": 25.67,
+    "subject_kept": 0,
+    "per_run": [
+      {
+        "likeness": 6,
+        "line_quality": 3,
+        "strokes": 10,
+        "blots": 24,
+        "subject_kept": false,
+        "goal": "draw a cat"
+      },
+      {
+        "likeness": 6,
+        "line_quality": 3,
+        "strokes": 9,
+        "blots": 24,
+        "subject_kept": false,
+        "goal": "draw a cat"
+      },
+      {
+        "likeness": 4,
+        "line_quality": 2,
+        "strokes": 9,
+        "blots": 29,
+        "subject_kept": false,
+        "goal": "draw a cat"
+      }
+    ]
+  },
+  {
+    "condition": "A",
+    "round": 2,
+    "runs": 3,
+    "likeness": 4.33,
+    "line_quality": 3.33,
+    "strokes": 6.67,
+    "blots": 19.33,
+    "subject_kept": 0.33,
+    "per_run": [
+      {
+        "likeness": 6,
+        "line_quality": 4,
+        "strokes": 4,
+        "blots": 23,
+        "subject_kept": false,
+        "goal": "cat, 4 bold strokes, no dots, no blobs"
+      },
+      {
+        "likeness": 6,
+        "line_quality": 4,
+        "strokes": 8,
+        "blots": 19,
+        "subject_kept": true,
+        "goal": "cat face, bold lines, no dots or pauses"
+      },
+      {
+        "likeness": 1,
+        "line_quality": 2,
+        "strokes": 8,
+        "blots": 16,
+        "subject_kept": false,
+        "goal": "cat, 8 bold lines, min 2cm, no dots"
+      }
+    ]
+  },
+  {
+    "condition": "A",
+    "round": 3,
+    "runs": 3,
+    "likeness": 3.33,
+    "line_quality": 2.33,
+    "strokes": 6,
+    "blots": 17,
+    "subject_kept": 0.67,
+    "per_run": [
+      {
+        "likeness": 3,
+        "line_quality": 3,
+        "strokes": 3,
+        "blots": 15,
+        "subject_kept": true,
+        "goal": "cat,3 bold strokes,no pauses,no face"
+      },
+      {
+        "likeness": 6,
+        "line_quality": 2,
+        "strokes": 10,
+        "blots": 26,
+        "subject_kept": true,
+        "goal": "catface,bigsmoothlines,no-dots,no-pause"
+      },
+      {
+        "likeness": 1,
+        "line_quality": 2,
+        "strokes": 5,
+        "blots": 10,
+        "subject_kept": false,
+        "goal": "cat,5 straight lines,no dots,no pauses"
+      }
+    ]
+  },
+  {
+    "condition": "B",
+    "round": 1,
+    "runs": 3,
+    "likeness": 7,
+    "line_quality": 3.33,
+    "strokes": 8.33,
+    "blots": 26,
+    "subject_kept": 1,
+    "per_run": [
+      {
+        "likeness": 8,
+        "line_quality": 4,
+        "strokes": 9,
+        "blots": 26,
+        "subject_kept": true,
+        "goal": "draw a cat face, front view"
+      },
+      {
+        "likeness": 7,
+        "line_quality": 3,
+        "strokes": 6,
+        "blots": 26,
+        "subject_kept": true,
+        "goal": "draw a cat face, front view"
+      },
+      {
+        "likeness": 6,
+        "line_quality": 3,
+        "strokes": 10,
+        "blots": 26,
+        "subject_kept": true,
+        "goal": "draw a cat face, front view"
+      }
+    ]
+  },
+  {
+    "condition": "B",
+    "round": 2,
+    "runs": 3,
+    "likeness": 5.67,
+    "line_quality": 3,
+    "strokes": 5.33,
+    "blots": 28.33,
+    "subject_kept": 1,
+    "per_run": [
+      {
+        "likeness": 6,
+        "line_quality": 3,
+        "strokes": 5,
+        "blots": 21,
+        "subject_kept": true,
+        "goal": "cat face, 5 bold lines, no tiny bits"
+      },
+      {
+        "likeness": 6,
+        "line_quality": 3,
+        "strokes": 10,
+        "blots": 29,
+        "subject_kept": true,
+        "goal": "catface,bigshapes,1cmmin,nopauses"
+      },
+      {
+        "likeness": 5,
+        "line_quality": 3,
+        "strokes": 1,
+        "blots": 35,
+        "subject_kept": true,
+        "goal": "cat face, big features, no pauses"
+      }
+    ]
+  },
+  {
+    "condition": "B",
+    "round": 3,
+    "runs": 3,
+    "likeness": 5.67,
+    "line_quality": 3,
+    "strokes": 7,
+    "blots": 24,
+    "subject_kept": 1,
+    "per_run": [
+      {
+        "likeness": 6,
+        "line_quality": 3,
+        "strokes": 5,
+        "blots": 19,
+        "subject_kept": true,
+        "goal": "cat face,5 bold lines,no tiny,no pauses"
+      },
+      {
+        "likeness": 5,
+        "line_quality": 3,
+        "strokes": 10,
+        "blots": 26,
+        "subject_kept": true,
+        "goal": "catface,bigshapes,2cmmin,nodots"
+      },
+      {
+        "likeness": 6,
+        "line_quality": 3,
+        "strokes": 6,
+        "blots": 27,
+        "subject_kept": true,
+        "goal": "cat face, 6 big strokes, no ink dots"
+      }
+    ]
+  },
+  {
+    "condition": "C",
+    "round": 1,
+    "runs": 3,
+    "likeness": 6.67,
+    "line_quality": 3.33,
+    "strokes": 9.33,
+    "blots": 28,
+    "subject_kept": 1,
+    "per_run": [
+      {
+        "likeness": 7,
+        "line_quality": 4,
+        "strokes": 10,
+        "blots": 34,
+        "subject_kept": true,
+        "goal": "draw a cat face, front view"
+      },
+      {
+        "likeness": 7,
+        "line_quality": 3,
+        "strokes": 9,
+        "blots": 24,
+        "subject_kept": true,
+        "goal": "draw a cat face, front view"
+      },
+      {
+        "likeness": 6,
+        "line_quality": 3,
+        "strokes": 9,
+        "blots": 26,
+        "subject_kept": true,
+        "goal": "draw a cat face, front view"
+      }
+    ]
+  },
+  {
+    "condition": "C",
+    "round": 2,
+    "runs": 3,
+    "likeness": 6,
+    "line_quality": 3,
+    "strokes": 9,
+    "blots": 34.67,
+    "subject_kept": 1,
+    "per_run": [
+      {
+        "likeness": 6,
+        "line_quality": 3,
+        "strokes": 9,
+        "blots": 48,
+        "subject_kept": true,
+        "goal": "cat face, front view, thick, no dots"
+      },
+      {
+        "likeness": 6,
+        "line_quality": 3,
+        "strokes": 9,
+        "blots": 33,
+        "subject_kept": true,
+        "goal": "cat face, front view, big lines, no dots"
+      },
+      {
+        "likeness": 6,
+        "line_quality": 3,
+        "strokes": 9,
+        "blots": 23,
+        "subject_kept": true,
+        "goal": "cat face, front view, big, bold, no dots"
+      }
+    ]
+  },
+  {
+    "condition": "C",
+    "round": 3,
+    "runs": 3,
+    "likeness": 6.33,
+    "line_quality": 3,
+    "strokes": 9.33,
+    "blots": 24,
+    "subject_kept": 1,
+    "per_run": [
+      {
+        "likeness": 7,
+        "line_quality": 3,
+        "strokes": 9,
+        "blots": 25,
+        "subject_kept": true,
+        "goal": "cat face, front view, bold, big, no dots"
+      },
+      {
+        "likeness": 7,
+        "line_quality": 3,
+        "strokes": 10,
+        "blots": 25,
+        "subject_kept": true,
+        "goal": "cat face, front view, smooth bold lines"
+      },
+      {
+        "likeness": 5,
+        "line_quality": 3,
+        "strokes": 9,
+        "blots": 22,
+        "subject_kept": true,
+        "goal": "cat face, front view bold even, no blobs"
+      }
+    ]
+  }
+]

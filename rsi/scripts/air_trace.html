@@ -1,0 +1,185 @@
+<!doctype html>
+<!-- Draw in the air, or with the mouse, and save the strokes for the arm: `rsi plot trace.json`.
+
+     Open it from a local web server so the browser allows the camera:
+         cd rsi/scripts && python3 -m http.server 8777      then open http://localhost:8777/air_trace.html
+     Hand tracking loads MediaPipe (@mediapipe/tasks-vision 1.2.3) and its hand model from the internet.
+     With no internet, or no camera, the mouse still draws. To track hands with no internet, save both
+     next to this page beforehand and name them in the address:
+         npm pack @mediapipe/tasks-vision@1.2.3 && tar -xzf mediapipe-tasks-vision-1.2.3.tgz && mv package tasks-vision
+         curl -O https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
+         http://localhost:8777/air_trace.html?mediapipe=tasks-vision&model=hand_landmarker.task
+     ?width=140&height=90&pen=2 set the drawing area and the line width in mm. -->
+<meta charset="utf-8">
+<title>Air trace</title>
+<style>
+  body { margin: 0; font: 15px system-ui, sans-serif; background: #111; color: #eee; }
+  main { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px; align-items: flex-start; }
+  figure { margin: 0; }
+  figcaption { color: #aaa; margin-bottom: 4px; }
+  #camera { position: relative; width: 640px; max-width: 48vw; }
+  #camera video, #camera canvas { width: 100%; display: block; transform: scaleX(-1); }
+  #camera canvas { position: absolute; left: 0; top: 0; height: 100%; }
+  #page { background: white; width: 700px; max-width: 48vw; touch-action: none; cursor: crosshair; }
+  nav { padding: 0 12px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button { font: inherit; padding: 6px 14px; }
+  #status { color: #aaa; }
+  #pen-state { font-weight: 600; }
+</style>
+<main>
+  <figure id="camera">
+    <figcaption>Camera. The box is the page. Pinch thumb and index finger to draw, or hold Space.</figcaption>
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="overlay"></canvas>
+  </figure>
+  <figure>
+    <figcaption>The page as the arm will draw it. The mouse draws here too.</figcaption>
+    <canvas id="page"></canvas>
+  </figure>
+</main>
+<nav>
+  <button id="undo">Undo (Z)</button>
+  <button id="clear">Clear (C)</button>
+  <button id="save">Save trace.json (S)</button>
+  <span id="pen-state"></span>
+  <span id="status">Starting the camera…</span>
+</nav>
+<script src="air_trace_core.js"></script>
+<script type="module">
+  const { pinchRatio, penPoint, toPage, pageBox, Tracer } = window.airTrace;
+  const query = new URLSearchParams(location.search);
+  const WIDTH = Number(query.get("width")) || 140, HEIGHT = Number(query.get("height")) || 90;
+  const PEN = Number(query.get("pen")) || 2, SCALE = 5;  // canvas pixels per millimetre
+  const SECONDS_PER_STROKE = [7, 19];  // on the MuJoCo arm, 2026-11-26
+
+  const video = document.getElementById("video"), overlay = document.getElementById("overlay");
+  const page = document.getElementById("page"), status = document.getElementById("status");
+  const penState = document.getElementById("pen-state");
+  page.width = WIDTH * SCALE;
+  page.height = HEIGHT * SCALE;
+  const tracer = new Tracer();
+  let box = pageBox(4 / 3, WIDTH / HEIGHT, 0.7), spaceHeld = false, mouseDown = false;
+
+  function drawPage() {
+    const g = page.getContext("2d");
+    g.clearRect(0, 0, page.width, page.height);
+    g.lineWidth = PEN * SCALE;
+    g.lineCap = g.lineJoin = "round";
+    const strokes = tracer.current ? [...tracer.strokes, tracer.current] : tracer.strokes;
+    for (const stroke of strokes) {
+      g.strokeStyle = stroke === tracer.current ? "#c33" : "black";
+      g.beginPath();
+      stroke.forEach(([x, y], i) => g[i ? "lineTo" : "moveTo"](x * SCALE, (HEIGHT - y) * SCALE));
+      g.stroke();
+    }
+    if (tracer.at && !mouseDown) {  // where the hand is
+      g.fillStyle = tracer.penDown ? "#c33" : "#39f";
+      g.beginPath();
+      g.arc(tracer.at[0] * SCALE, (HEIGHT - tracer.at[1]) * SCALE, 6, 0, 2 * Math.PI);
+      g.fill();
+    }
+    const n = tracer.strokes.length, [fast, slow] = SECONDS_PER_STROKE;
+    penState.textContent = tracer.penDown ? "pen down" : "pen up";
+    penState.style.color = tracer.penDown ? "#f66" : "#6af";
+    status.dataset.count = `${n} stroke${n === 1 ? "" : "s"}, about ${Math.round(n * fast / 60 * 10) / 10} to ${Math.round(n * slow / 60 * 10) / 10} min on the arm.`;
+    status.textContent = `${status.dataset.note || ""} ${status.dataset.count}`;
+  }
+
+  function note(text) { status.dataset.note = text; drawPage(); }
+
+  function drawOverlay(landmarks) {
+    const g = overlay.getContext("2d");
+    g.clearRect(0, 0, overlay.width, overlay.height);
+    g.strokeStyle = "#39f";
+    g.lineWidth = 3;
+    // The overlay is mirrored by CSS like the video, so the box goes where the unmirrored frame has it.
+    g.strokeRect((1 - box.left - box.width) * overlay.width, box.top * overlay.height, box.width * overlay.width, box.height * overlay.height);
+    if (!landmarks) return;
+    g.fillStyle = "#fc3";
+    for (const index of [4, 8]) {
+      g.beginPath();
+      g.arc(landmarks[index].x * overlay.width, landmarks[index].y * overlay.height, 7, 0, 2 * Math.PI);
+      g.fill();
+    }
+  }
+
+  // ---- mouse or touch on the page
+  const pagePoint = (event) => {
+    const r = page.getBoundingClientRect();
+    return [(event.clientX - r.left) / r.width * WIDTH, (1 - (event.clientY - r.top) / r.height) * HEIGHT];
+  };
+  page.addEventListener("pointerdown", (event) => {
+    mouseDown = true;
+    page.setPointerCapture(event.pointerId);
+    tracer.lost();
+    tracer.options.smooth = 1;  // a mouse needs no smoothing
+    tracer.move(pagePoint(event), 1, true);
+    drawPage();
+  });
+  page.addEventListener("pointermove", (event) => { if (mouseDown) { tracer.move(pagePoint(event), 1, true); drawPage(); } });
+  page.addEventListener("pointerup", () => { mouseDown = false; tracer.lost(); tracer.options.smooth = 0.5; drawPage(); });
+
+  // ---- buttons and keys
+  function save() {
+    tracer.lift();
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(tracer.file())], { type: "application/json" }));
+    link.download = "trace.json";
+    link.click();
+    note("Saved. Draw it with: rsi plot trace.json");
+  }
+  document.getElementById("undo").onclick = () => { tracer.undo(); drawPage(); };
+  document.getElementById("clear").onclick = () => { tracer.clear(); drawPage(); };
+  document.getElementById("save").onclick = save;
+  addEventListener("keydown", (event) => {
+    if (event.code === "Space") { spaceHeld = true; event.preventDefault(); }
+    if (event.key === "z") { tracer.undo(); drawPage(); }
+    if (event.key === "c") { tracer.clear(); drawPage(); }
+    if (event.key === "s") save();
+  });
+  addEventListener("keyup", (event) => { if (event.code === "Space") spaceHeld = false; });
+
+  // ---- camera and hand tracking
+  drawPage();
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } });
+    await video.play();
+    overlay.width = video.videoWidth;
+    overlay.height = video.videoHeight;
+    box = pageBox(video.videoWidth / video.videoHeight, WIDTH / HEIGHT, 0.7);
+    drawOverlay(null);
+    note("Loading hand tracking…");
+    const mediapipe = query.get("mediapipe")
+      ? new URL(query.get("mediapipe"), location.href).href.replace(/\/$/, "")
+      : "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3";
+    const vision = await import(`${mediapipe}/vision_bundle.mjs`);
+    const files = await vision.FilesetResolver.forVisionTasks(`${mediapipe}/wasm`);
+    const hands = await vision.HandLandmarker.createFromOptions(files, {
+      baseOptions: {
+        // A copy saved next to this page is used with ?model=hand_landmarker.task
+        modelAssetPath: query.get("model") || "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+        delegate: "GPU",
+      },
+      runningMode: "VIDEO",
+      numHands: 1,
+    });
+    note("Pinch to draw.");
+    let lastTime = -1;
+    const frame = () => {
+      if (video.currentTime !== lastTime && !mouseDown) {
+        lastTime = video.currentTime;
+        const landmarks = hands.detectForVideo(video, performance.now()).landmarks[0];
+        drawOverlay(landmarks);
+        if (landmarks) {
+          const pen = penPoint(landmarks);
+          tracer.move(toPage({ x: 1 - pen.x, y: pen.y }, box, WIDTH, HEIGHT), pinchRatio(landmarks), spaceHeld);
+        } else tracer.lost();
+        drawPage();
+      }
+      requestAnimationFrame(frame);
+    };
+    frame();
+  } catch (error) {
+    note(`No hand tracking (${error.message || error}). The mouse still draws.`);
+  }
+</script>

@@ -1,0 +1,61 @@
+# Model IDs are as announced for the event; check them against the API at the briefing.
+[models]
+provider = "gemini"            # "openai": any OpenAI-compatible endpoint (OPENAI_BASE_URL, OPENAI_API_KEY) as a stand-in
+
+[models.gemini]
+planner = "gemini-4-hydrogen"
+critic = "gemini-4-carbon"
+scorer = "gemini-4-carbon"
+
+[models.openai]                # Neuralwatt, used for the sim runs without a Gemini key
+planner = "deepseek-v4.1-flash"
+critic = "deepseek-v4.1-flash"
+scorer = "deepseek-v4.1-flash"
+
+[loop]
+rounds = 3
+max_prompt_chars = 40          # ~2.5 s per key in the sim: 40 keys ≈ 100 s
+max_strokes = 10               # ~23 s per stroke in the sim, at any joint-speed cap
+max_points_per_stroke = 60
+reference_image = "reference/cat.png"
+runs_dir = "runs"
+new_sheet_pause = false
+
+# Drawing area inside the page, in mm. The page frame's origin is the taught origin corner.
+[drawing]
+width_mm = 140                 # a downward pen reaches ~10 cm deep on the SO-101 (sim, 2026-11-26)
+height_mm = 90
+offset_mm = [10, 10]
+waypoint_spacing_mm = 4        # RUA moves in joint space between waypoints; dense points keep lines straight
+corner_split_degrees = 60      # sharper turns end a continuous move and settle there
+lift_mm = 15
+marker_width_mm = 2.0          # for rendered pages (mock, sim) and the critique prompt
+
+# Fake marker faults for rendered pages (mock and sim, which show no ink).
+[fake_marker]
+blot_mm = 4.0                  # blot diameter wherever the pen stops
+min_feature_mm = 8.0           # shorter strokes come out as a single dot this wide
+wobble_mm = 0.4
+seed = 0
+
+[typing]
+hover_mm = 5
+press_mm = 4                   # below the keytop, as taught
+taught_keys = ["1", "0", "z", "/"]
+paste_instead_of_type = false  # the stage fallback; `rsi run --paste` sets it too
+
+[rua]
+arm = ""                       # empty: the station's only arm
+max_joint_speed = 0.5          # rad/s
+jaw_yaw_degrees = 90.0         # yaw 0 needs wrist roll beyond its calibrated range
+
+[backends.rua-sim]
+calibration = "calibration/sim.json"
+camera = ""                    # the sim shows no ink: photograph renders the commanded strokes
+virtual_keyboard = true        # the sim has no keyboard: keypresses echo into the console
+
+[backends.real]
+calibration = "calibration/real.json"
+camera = "overhead"            # the RUA camera name of the overhead webcam
+virtual_keyboard = false
+loop = { new_sheet_pause = true }

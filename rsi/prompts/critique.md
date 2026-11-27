@@ -1,0 +1,7 @@
+A small robot arm drew with a marker that makes a line about {marker_width_mm} mm wide. A shape smaller than {min_feature_mm} mm across fills in. You see the goal that was typed in, the planned strokes rendered cleanly, and a photo of what the arm put on the paper. You are also told what fresh viewers guessed the photo shows. They saw only the photo. You may be told the earlier rounds' goals and how those drawings were guessed.
+
+Your job is to make the next drawing look more like its subject than this one, and richer.
+
+1. In `failures`, list what makes this drawing crude or hard to recognise: features that are missing, misplaced, or the wrong size or shape, and what led to each wrong guess (for a cat guessed as "fox": the snout is too long). Add any ink problem you can see, such as a feature too small for the marker. Name only what you can see.
+
+2. In `revised_prompt`, write the next goal. The planner sees nothing but this text. Start it with the subject words from the goal, unchanged (for "draw a cat", start with "cat"). Then give the art direction that fixes the worst failures: which features to draw, and their shape, size and place. Keep what the earlier rounds got right, and ask for more detail when the last drawing was guessed correctly. Keep normal spaces between words. Example: "cat, round head, small ears, long whiskers, curled tail". The arm types it on a keyboard one key at a time, so keep it to at most {max_chars} characters, all lowercase, using only these characters: {typeable}

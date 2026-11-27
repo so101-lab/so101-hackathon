@@ -1,0 +1,76 @@
+{
+  "run": "20261126-222212",
+  "rounds": [
+    {
+      "round": 1,
+      "goal": "draw a cat",
+      "input_mode": "human",
+      "strokes": 10,
+      "score": 6,
+      "score_reason": "The drawing clearly depicts a cat face with ears, eyes, whiskers, and a nose/mouth, but it adds an unrelated round body and arm-like line and uses much rougher, thicker strokes than the clean reference.",
+      "failures": [
+        "Blots at pen pauses and stroke ends: ear tips, whisker ends, tail tip, and nose/mouth area.",
+        "Small facial features merged into filled black blobs; the planned hollow oval eyes are missing.",
+        "Whiskers are short and end in dots, too small for the 2 mm marker to keep clean.",
+        "Outline and tail are wobbly; the tail has an extra kink/loop instead of a smooth curve.",
+        "Ears show doubled or extra base lines and blobby tips rather than clean open triangles."
+      ],
+      "next_prompt": "cat, big lines, no dots or pauses",
+      "seconds": {
+        "plan": 20.789,
+        "draw": 89.066,
+        "photograph": 0.001,
+        "critique": 16.346,
+        "score": 4.357,
+        "type": 100.047
+      }
+    },
+    {
+      "round": 2,
+      "goal": "cat, big lines, no dots or pauses",
+      "input_mode": "arm",
+      "strokes": 7,
+      "score": 3,
+      "score_reason": "It shows a crude, dot-connected cat body with ears and tail, but lacks the reference's face, eyes, nose, mouth, whiskers, and clean circular head.",
+      "failures": [
+        "Large ink blots at the ear tips, head/body corners, body vertices, leg ends, and tail tip.",
+        "The contour lines are wobbly and uneven instead of clean straight segments.",
+        "The ears and top of the head merge into thick black blobs.",
+        "The two legs are tiny stubs/dots, too small for the marker to render clearly.",
+        "Several corners are thickened into knots, making the body outline lumpy."
+      ],
+      "next_prompt": "cat, 6 bold lines, 1cm min, no blots",
+      "seconds": {
+        "plan": 30.357,
+        "draw": 67.881,
+        "photograph": 0.003,
+        "critique": 19.468,
+        "score": 4.37,
+        "type": 106.431
+      }
+    },
+    {
+      "round": 3,
+      "goal": "cat, 6 bold lines, 1cm min, no blots",
+      "input_mode": "arm",
+      "strokes": 6,
+      "score": 4,
+      "score_reason": "The drawing is recognizable as a cat with ears, body, and tail, but it depicts a full-body silhouette rather than the reference\u2019s frontal face and lacks the eyes, nose, mouth, and whiskers, with rough dotted lines.",
+      "failures": [
+        "Large ink blots at sharp corners and stroke ends, especially ear tips, neck, lower zigzag, and tail tip",
+        "Wobbly, rounded lines instead of the planned crisp straight edges",
+        "Tight features such as the ear points and bottom zigzag are too small and merge into blobs",
+        "Visible dots/blots where the marker started, stopped, or paused at vertices",
+        "Uneven line thickness with bulging at corners"
+      ],
+      "next_prompt": "cat,4lines,1cmmin,noblots,nopauses",
+      "seconds": {
+        "plan": 12.256,
+        "draw": 47.122,
+        "photograph": 0.002,
+        "critique": 16.322,
+        "score": 8.001
+      }
+    }
+  ]
+}

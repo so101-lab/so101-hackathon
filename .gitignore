@@ -1,0 +1,11 @@
+vendor/
+.venv*/
+.env
+__pycache__/
+*.jpg
+runs/
+# Downloads that can be fetched again: Quick, Draw! doodles, and MediaPipe saved beside the air-trace page
+rsi/reference/quickdraw/
+rsi/scripts/tasks-vision/
+*.task
+*.tgz

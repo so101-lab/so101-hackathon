@@ -1,0 +1,76 @@
+{
+  "run": "20261126-221629",
+  "rounds": [
+    {
+      "round": 1,
+      "goal": "draw a cat",
+      "input_mode": "human",
+      "strokes": 10,
+      "score": 6,
+      "score_reason": "The drawing is recognizably a cat with ears, eyes, nose, mouth, whiskers, and a tail, but it is much rougher and includes a full body rather than matching the clean reference face.",
+      "failures": [
+        "eyes, nose and mouth are filled ink blots, too small for the 2 mm marker to draw as shapes",
+        "whiskers merged into the face as thick blobs instead of separate thin lines",
+        "blobs at the ear tips and at the ends of the whiskers where the pen paused",
+        "line thickness is uneven and wobbly, especially on the body and tail outline",
+        "inner ear and mouth details have gone missing under the ink"
+      ],
+      "next_prompt": "cat, 6 bold lines, 1cm min, no pauses",
+      "seconds": {
+        "plan": 36.254,
+        "draw": 0.0,
+        "photograph": 0.001,
+        "critique": 4.771,
+        "score": 2.588,
+        "type": 0.0
+      }
+    },
+    {
+      "round": 2,
+      "goal": "cat, 6 bold lines, 1cm min, no pauses",
+      "input_mode": "arm",
+      "strokes": 6,
+      "score": 5,
+      "score_reason": "The drawing shows a recognizable cat face with ears, eyes, and a muzzle, but the head is lumpy and irregular, the eyes are dash-and-dot shapes rather than clean circles, and the whiskers and neat triangular nose are missing.",
+      "failures": [
+        "Large round ink blots at stroke starts, stops, and corners, especially ear tips, eye ends, and mouth vertices.",
+        "The outline is wobbly and bumpy instead of smooth, with uneven line thickness.",
+        "Short eye strokes are dominated by end blobs, so they look like dumbbells rather than clean dashes.",
+        "Blobs at junctions merge with neighboring strokes, making sharp corners and features look smeared.",
+        "Small details and short line segments are too close to the marker width, so the marker turns them into thick dots rather than clean lines."
+      ],
+      "next_prompt": "cat,5biglines,1cm,nopause,noblobs",
+      "seconds": {
+        "plan": 15.02,
+        "draw": 0.0,
+        "photograph": 0.001,
+        "critique": 23.796,
+        "score": 2.354,
+        "type": 0.0
+      }
+    },
+    {
+      "round": 3,
+      "goal": "cat,5biglines,1cm,nopause,noblobs",
+      "input_mode": "arm",
+      "strokes": 5,
+      "score": 1,
+      "score_reason": "The drawing is a side-view four-legged animal rather than a front-facing cat head with ears, circular eyes, nose, and whiskers.",
+      "failures": [
+        "Large round blobs at the ear tips, ear valley, tail tip, leg corners, and feet where the pen paused or started.",
+        "Lines are wobbly and irregular, with edges much less smooth than the planned strokes.",
+        "Ink is too thick and merges at corners, so the cat outline looks lumpy.",
+        "The small tail hook is too small for the marker and has become a blob.",
+        "Sharp planned corners such as ears and feet came out rounded and dot-like."
+      ],
+      "next_prompt": "cat,5lines,1cm,nopause,noblobs,nowobble",
+      "seconds": {
+        "plan": 10.123,
+        "draw": 0.0,
+        "photograph": 0.002,
+        "critique": 19.834,
+        "score": 3.939
+      }
+    }
+  ]
+}

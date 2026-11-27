@@ -1,0 +1,45 @@
+<!doctype html>
+<!-- Click the drawing area's four corners on a camera frame; save the JSON as rsi/calibration/camera.json.
+     `rsi corners` draws a tick at each corner and saves the frame. Any photo works for a test without the arm. -->
+<meta charset="utf-8">
+<title>Page corners</title>
+<style>
+  body { font: 15px system-ui; margin: 16px; }
+  canvas { max-width: 100%; border: 1px solid #999; cursor: crosshair; display: block; margin: 12px 0; }
+  textarea { width: 100%; height: 7em; font: 13px monospace; }
+</style>
+<p>Load a camera frame, then click the corners of the drawing area in this order:
+  <b id="next">bottom-left</b>. The page's bottom-left is the drawing's origin.</p>
+<input type="file" id="file" accept="image/*"> <button id="reset">Start again</button>
+<canvas id="canvas"></canvas>
+<textarea id="out" readonly placeholder="The JSON appears here after the fourth click."></textarea>
+<script>
+  const order = ["bottom-left", "bottom-right", "top-right", "top-left"];
+  const canvas = document.getElementById("canvas"), context = canvas.getContext("2d");
+  const image = new Image();
+  let corners = [];
+  function draw() {
+    context.drawImage(image, 0, 0);
+    context.lineWidth = Math.max(2, image.width / 400);
+    context.strokeStyle = context.fillStyle = "#e6007a";
+    context.font = `${Math.max(14, image.width / 50)}px system-ui`;
+    context.beginPath();
+    corners.forEach(([x, y], i) => { i ? context.lineTo(x, y) : context.moveTo(x, y); });
+    if (corners.length === 4) context.closePath();
+    context.stroke();
+    corners.forEach(([x, y], i) => context.fillText(order[i], x + 6, y - 6));
+    document.getElementById("next").textContent = order[corners.length] ?? "done";
+    document.getElementById("out").value = corners.length === 4
+      ? JSON.stringify({ corners_px: corners, image_size: [image.width, image.height] }, null, 2) : "";
+  }
+  image.onload = () => { canvas.width = image.width; canvas.height = image.height; corners = []; draw(); };
+  document.getElementById("file").onchange = (e) => { image.src = URL.createObjectURL(e.target.files[0]); };
+  document.getElementById("reset").onclick = () => { corners = []; draw(); };
+  canvas.onclick = (e) => {
+    if (corners.length === 4) return;
+    const box = canvas.getBoundingClientRect();
+    corners.push([Math.round((e.clientX - box.left) * canvas.width / box.width),
+                  Math.round((e.clientY - box.top) * canvas.height / box.height)]);
+    draw();
+  };
+</script>

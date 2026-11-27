@@ -1,0 +1,132 @@
+# Model IDs are as announced for the event; check them against the API at the briefing.
+[models]
+provider = "gemini"            # "openai": any OpenAI-compatible endpoint (OPENAI_BASE_URL, OPENAI_API_KEY) as a stand-in
+timeout_seconds = 240          # per model call; Carbon's first token can take ~2 min
+attempts = 3                   # a call that times out, fails or returns a reply off the schema is made again
+
+[models.gemini]
+planner = "gemini-4-hydrogen"
+illustrator = "gemini-nano-banana-2.1"   # the picture planner's model. The name is from Google's image docs
+                               # (27 Nov); check at the briefing whether a Gemini 4 picture model is offered
+guesser = "gemini-4-hydrogen"  # fast: it runs before the critique, and several times
+critic = "gemini-4-carbon"
+scorer = "gemini-4-carbon"
+
+[models.openai]                # Neuralwatt, used for the sim runs without a Gemini key
+planner = "deepseek-v4.1-flash"
+guesser = "deepseek-v4.1-flash"
+critic = "deepseek-v4.1-flash"
+scorer = "deepseek-v4.1-flash"
+
+[loop]
+rounds = 3
+planner = "strokes"            # "strokes": the planner model writes stroke coordinates.
+                               # "picture": a picture model draws line art and code traces it (picture.py)
+max_prompt_chars = 60          # room for art direction. ~2.5 s per key in the sim: 60 keys ≈ 150 s (was 40)
+max_strokes = 20               # room for detail. 7-9 s per stroke in the first sim runs: 20 strokes ≈ 3 min (was 10)
+max_points_per_stroke = 60
+critic_prompt = "critique"     # prompts/critique.md directs the drawing; "critique_arm_limits" is the earlier critic
+subject = ""                   # what the round 1 goal asks for, e.g. "cat": counts the guesses that name it
+guess_votes = 3                # fresh viewers who each guess what the page shows, with no context
+reference_image = ""           # e.g. "reference/cat.png": also score each page against this picture
+runs_dir = "runs"
+new_sheet_pause = false
+
+# Drawing area inside the page, in mm. The page frame's origin is the taught origin corner.
+[drawing]
+width_mm = 140                 # a downward pen reaches ~10 cm deep on the SO-101 (sim, 2026-11-26)
+height_mm = 90
+offset_mm = [10, 10]
+waypoint_spacing_mm = 4        # RUA moves in joint space between waypoints; dense points keep lines straight
+corner_split_degrees = 60      # sharper turns end a continuous move and settle there
+lift_mm = 15
+marker_width_mm = 2.0          # set from the pen below when a command runs (pen.py); this is the fallback
+
+# The pen in the gripper. Renders, prompts, stroke clean-up and pen height follow from it (pen.py).
+# `--pen NAME` picks another for one command. `rsi pen` shows what is in use.
+[pen]
+name = "felt-tip"
+longer_mm = 0.0                # this pen's tip reaches this much further than the pen the page was taught with.
+                               # Leave 0 and teach the page again after a pen change, or measure the difference.
+
+# line_mm is the listed width: `rsi pen --measure` replaces it with the width read off a plotted test card.
+# press_mm drives the tip this far below the taught contact height: 0 for a stiff tip in a stiff mount,
+# about 1 for a soft tip or a sprung holder that takes up the travel.
+[pens.felt-tip]
+line_mm = 2.0
+press_mm = 0.0
+
+[pens.sharpie-fine]            # Sharpie Fine Point: a stiff bullet tip
+line_mm = 1.0
+press_mm = 0.0
+
+[pens.sharpie-ultra-fine]
+line_mm = 0.5
+press_mm = 0.0
+
+[pens.sharpie-chisel]          # the width depends on which way the stroke runs: measure it
+line_mm = 3.5
+press_mm = 0.5
+
+[pens.whiteboard-bullet]       # a fat whiteboard marker with a round tip
+line_mm = 2.5
+press_mm = 0.5
+
+[pens.whiteboard-chisel]       # a fat whiteboard marker with a slanted tip: measure it
+line_mm = 4.0
+press_mm = 0.5
+
+# Plotter-style clean-up of the planned strokes, in plain code, before the arm draws them (tidy.py).
+[tidy]
+enabled = true
+merge_mm = 2.0                 # join strokes whose ends are this close: one pen-down in place of two
+corner_cut_mm = 0.0            # > 0 rounds sharp corners to within this of the corner. Off: on the RUA sim it added
+                               # stops and nearly doubled the drawing time (tidy.py)
+sort = true                    # order the strokes to shorten travel in the air
+
+# Fake marker faults for rendered pages (mock and sim, which show no ink).
+[fake_marker]
+blot_mm = 4.0                  # blot diameter wherever the pen stops
+min_feature_mm = 8.0           # shorter strokes come out as a single dot this wide
+wobble_mm = 0.4
+seed = 0
+
+[typing]
+layout = "ansi-75"             # Logitech MX Mechanical Mini (84 keys). Others in keyboard.py: ansi-60, ansi-tkl, ansi-full
+typeable = "abcdefghijklmnopqrstuvwxyz0123456789 ,."   # what the critic may use. Every one, and Enter and
+                               # Backspace, must be in reach: fewer characters need less of the keyboard in reach
+hover_mm = 5
+press_mm = 4                   # below the keytop, as taught
+taught_keys = ["1", "0", "z", "/"]
+check_keys = true              # after each press, check the console got that key; retry or backspace if not
+paste_instead_of_type = false  # the stage fallback; `rsi run --paste` sets it too. Also used when typing fails
+
+# The keyboard in the MuJoCo scene (scripts/sim_with_keyboard.py). It sits where calibration/sim.json's
+# taught keys say, with the layout above. A key registers only when something pushes it past its actuation point.
+[sim_keyboard]
+travel_mm = 3.2                # assumed for MX Mechanical low-profile switches; measure yours
+actuation_mm = 1.3             # assumed, as above
+press_force_n = 0.45           # force on the key at its actuation point; it rises in proportion to travel
+nub_mm = 12.0                  # a stylus on the tool axis, this far past the tool point, does the pressing
+nub_radius_mm = 3.5
+events_port = 8799             # key events go to the console over UDP on localhost
+repeat_delay_s = 0.0           # > 0: a held key repeats after this long, as an OS does (macOS default is about 0.4)
+repeat_per_s = 12.0
+
+[rua]
+arm = ""                       # empty: the station's only arm
+max_joint_speed = 0.5          # rad/s
+jaw_yaw_degrees = 90.0         # yaw 0 needs wrist roll beyond its calibrated range
+
+[backends.rua-sim]
+calibration = "calibration/sim.json"
+camera = ""                    # the sim shows no ink: photograph renders the commanded strokes
+virtual_keyboard = false       # true: no keyboard in the scene (plain run.py), keypresses echo into the console
+sim_keyboard = true            # listen for key events from scripts/sim_with_keyboard.py
+
+[backends.real]
+calibration = "calibration/real.json"
+camera = "overhead"            # the RUA camera name of the overhead webcam
+camera_corners = "calibration/camera.json"   # the drawing area's corners in the camera frame (`rsi corners`)
+virtual_keyboard = false
+loop = { new_sheet_pause = true }

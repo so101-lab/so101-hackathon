@@ -1,0 +1,154 @@
+<!doctype html>
+<!-- The viewer: a run as it happens, for the screen beside the arm and for the video.
+     Start it with `uv run rsi view` and open http://127.0.0.1:8778. It only reads the run's log folder.
+     ?big=1 enlarges the type for filming. -->
+<meta charset="utf-8">
+<title>RSI: the arm that prompts itself</title>
+<style>
+  :root { --bg: #0d0f13; --card: #171a21; --line: #2a2f3a; --text: #e9ecf1; --dim: #8b93a3; --hot: #ffb347; --good: #5bd08a; --type: #7cc4ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body.big { font-size: 22px; }
+  header { display: flex; align-items: baseline; gap: 18px; padding: 14px 22px 6px; }
+  header h1 { font-size: 1.25em; margin: 0; letter-spacing: 0.02em; }
+  header span { color: var(--dim); font-size: 0.85em; }
+  main { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 16px; padding: 10px 22px 22px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px 16px; min-width: 0; }
+  section.live { border-color: var(--hot); }
+  h2 { display: flex; justify-content: space-between; align-items: center; margin: 0 0 10px; font-size: 1em; text-transform: uppercase; letter-spacing: 0.09em; color: var(--dim); }
+  .doing { color: var(--hot); text-transform: none; letter-spacing: 0; font-weight: 600; animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.45; } }
+  .label { color: var(--dim); font-size: 0.78em; text-transform: uppercase; letter-spacing: 0.08em; margin: 12px 0 4px; }
+  .typed { font: 1.05em/1.35 ui-monospace, "SF Mono", Menlo, monospace; background: #0a0c10; border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; overflow-wrap: anywhere; min-height: 2.6em; }
+  .typed .prompt { color: var(--dim); }
+  .typed .done { color: var(--type); }
+  .typed .todo { color: #4a5262; }
+  .caret { display: inline-block; width: 0.55em; height: 1.05em; vertical-align: text-bottom; background: var(--type); animation: pulse 0.9s steps(1) infinite; }
+  .who { color: var(--dim); font-size: 0.8em; margin-top: 3px; }
+  .pictures { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  figure { margin: 0; }
+  figure img, figure .empty { width: 100%; aspect-ratio: 14 / 9; border-radius: 6px; background: white; display: block; object-fit: contain; }
+  figure .empty { background: #20242d; }
+  figcaption { color: var(--dim); font-size: 0.78em; margin-top: 3px; }
+  .guesses { display: flex; flex-wrap: wrap; gap: 8px; min-height: 2.2em; }
+  .guess { font-size: 1.15em; font-weight: 600; padding: 4px 14px; border-radius: 999px; background: #262b36; border: 1px solid var(--line); }
+  .guess.right { background: #153a25; border-color: var(--good); color: var(--good); }
+  ul { margin: 0; padding-left: 1.1em; }
+  li { margin: 2px 0; }
+  .measure { color: var(--dim); font-size: 0.85em; margin-top: 10px; }
+  #waiting { padding: 60px 22px; color: var(--dim); font-size: 1.2em; }
+</style>
+<header>
+  <h1>RSI: the arm that prompts itself</h1>
+  <span id="run"></span>
+</header>
+<main id="stages"></main>
+<div id="waiting">Waiting for a run. Start one with <code>rsi run</code>.</div>
+<script>
+  if (new URLSearchParams(location.search).get("big")) document.body.classList.add("big");
+  const DOING = { plan: "planning the strokes", draw: "drawing", photograph: "looking at the page", guess: "strangers are guessing",
+    critique: "Gemini is judging the drawing", type: "the arm is typing", score: "scoring" };
+  const TYPED_BY = { human: "typed by a person", arm: "typed by the arm", paste: "pasted (fallback)",
+    "arm, mistyped": "typed by the arm, with a slip", "paste after typing failed": "pasted after typing failed" };
+
+  // Build elements with text, never HTML: what the models wrote is shown, not run.
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function picture(address, caption) {
+    const figure = el("figure");
+    const image = address ? el("img") : el("div", "empty");
+    if (address) image.src = address;
+    figure.append(image, el("figcaption", null, caption));
+    return figure;
+  }
+
+  function typedLine(prompt, done, todo, caret) {
+    const line = el("div", "typed");
+    line.append(el("span", "prompt", prompt), el("span", "done", done));
+    if (caret) line.append(el("span", "caret"));
+    if (todo) line.append(el("span", "todo", todo));
+    return line;
+  }
+
+  function stage(data, typing, isLast) {
+    const card = el("section", data.doing ? "live" : "");
+    const title = el("h2", null, data.title);
+    if (data.doing) title.append(el("span", "doing", DOING[data.doing] || data.doing));
+    card.append(title);
+
+    if (data.goal != null || data.title !== "Plot") {
+      card.append(el("div", "label", "The goal"));
+      // The newest round's goal is still being typed until it is entered.
+      const beingTyped = data.goal == null;
+      card.append(typedLine("goal> ", beingTyped ? typing : data.goal, "", beingTyped));
+      if (data.typed_by) card.append(el("div", "who", TYPED_BY[data.typed_by] || data.typed_by));
+    }
+
+    const pictures = el("div", "pictures");
+    pictures.append(picture(data.picture || data.plan, data.picture ? "Gemini's picture" : "the plan"), picture(data.page, "the paper"));
+    card.append(pictures);
+
+    if (data.title !== "Plot") {
+      card.append(el("div", "label", "Strangers say it is"));
+      const guesses = el("div", "guesses");
+      for (const guess of data.guesses || []) {
+        const right = data.subject && new RegExp(`\\b${data.subject}s?\\b`).test(guess);
+        guesses.append(el("span", right ? "guess right" : "guess", guess));
+      }
+      card.append(guesses);
+    }
+
+    if (data.failures && data.failures.length) {
+      card.append(el("div", "label", "Gemini's critique"));
+      const list = el("ul");
+      for (const failure of data.failures.slice(0, 4)) list.append(el("li", null, failure));
+      card.append(list);
+    }
+
+    if (data.next_prompt) {
+      card.append(el("div", "label", "Its next prompt"));
+      // While the arm types, show how far it has got. Once entered, the whole prompt is done.
+      const typingNow = data.doing === "type";
+      let same = 0;  // how much of the prompt the typed line matches so far
+      while (same < typing.length && typing[same] === data.next_prompt[same]) same++;
+      const typed = typingNow ? data.next_prompt.slice(0, same) : data.next_prompt;
+      const shown = isLast && typingNow ? typedLine("", typed, data.next_prompt.slice(typed.length), true) : typedLine("", data.next_prompt, "", false);
+      card.append(shown);
+    }
+
+    const measures = [];
+    if (data.ink_ratio != null) measures.push(`ink ${data.ink_ratio.toFixed(2)}× the plan`);
+    if (data.likeness != null) measures.push(`likeness ${data.likeness}/10`);
+    if (data.seconds.draw) measures.push(`drawn in ${Math.round(data.seconds.draw)} s`);
+    if (data.seconds.type) measures.push(`typed in ${Math.round(data.seconds.type)} s`);
+    if (measures.length) card.append(el("div", "measure", measures.join(" · ")));
+    return card;
+  }
+
+  let shown = "";
+  async function refresh() {
+    try {
+      const state = await (await fetch("/api/state")).json();
+      const text = JSON.stringify(state);
+      if (text !== shown) {  // redraw only when something changed, so pictures do not flicker
+        shown = text;
+        const pen = state.pen ? ` · ${state.pen.name}, ${state.pen.line_mm} mm line` : "";
+        document.getElementById("run").textContent = state.run ? `${state.run}${pen}` : "";
+        document.getElementById("waiting").hidden = Boolean(state.run);
+        const stages = state.stages.slice();
+        // Before round 1 has a folder, its goal is being typed by a person: show it as it comes.
+        if (state.run && !stages.length) stages.push({ title: "Round 1", goal: null, seconds: {} });
+        document.getElementById("stages").replaceChildren(...stages.map((data, i) => stage(data, state.typing, i === stages.length - 1)));
+      }
+    } catch (error) {
+      document.getElementById("run").textContent = "The viewer's server is not answering.";
+    }
+    setTimeout(refresh, 700);
+  }
+  refresh();
+</script>

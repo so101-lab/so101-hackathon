@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- Live view of the RUA station's cameras. Open this file in a browser on the machine running the station,
+     or from the Mac after `ssh -N -L 8792:127.0.0.1:8792 aftershock`. -->
+<meta charset="utf-8">
+<title>SO-101 cameras</title>
+<style>body { margin: 0; background: #111; display: flex; flex-wrap: wrap; gap: 8px; } img { max-width: 49vw; }</style>
+<img id="sim_overview" alt="overview camera">
+<img id="sim_wrist" alt="wrist camera">
+<script>
+  const station = new URLSearchParams(location.search).get("station") || "http://127.0.0.1:8792";
+  for (const image of document.images) {
+    // Load the next frame only after this one arrives, so a slow link never queues requests.
+    const next = () => setTimeout(() => { image.src = `${station}/cameras/${image.id}?t=${Date.now()}`; }, 100);
+    image.onload = image.onerror = next;
+    next();
+  }
+</script>
