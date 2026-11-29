@@ -207,11 +207,18 @@ async def run_round(
     if not panels or number == 1:
         arm.new_page()
     prev_z_mm = getattr(arm, "pen_longer_mm", 0.0)
-    if hasattr(arm, "round_stalls"):
-        arm.round_stalls = 0
+    if start_round := getattr(arm, "start_round", None):
+        start_round()
     async with log.phase("draw"):
         for stroke in sheet_strokes:
             await arm.draw_polyline(stroke)
+    arm_report = arm.round_report() if hasattr(arm, "round_report") else {}
+    if arm_report:
+        log.write("arm.json", arm_report)
+    # A page with strokes missing says nothing about the pen height or the arm's geometry.
+    complete = not arm_report.get("abandoned_strokes")
+    if not complete:
+        console.show(f"{arm_report['abandoned_strokes']} stroke(s) were abandoned: not adapting from this page.")
     if panels and hasattr(arm, "calibration"):
         arm.photo_park_xy = (float(full_width), 0.0) if x_offset + panel_width / 2 < full_width / 2 else (0.0, 0.0)
     async with log.phase("photograph"):
@@ -227,7 +234,7 @@ async def run_round(
     ink = ink_ratio(intended, page)
     log.write("ink.json", ink)
     next_warp, warp_metrics = warp, None
-    if corners and warp is not None:
+    if corners and warp is not None and complete:
         next_warp, warp_metrics = update_warp(
             warp, intended, page, panel_width, height, ink_ratio_value=ink["ink_ratio"]
         )
@@ -238,7 +245,7 @@ async def run_round(
                 f"(scale {warp_metrics['measured_scale']}, shift {warp_metrics['measured_shift_mm']} mm) "
                 f"-> compensating next round."
             )
-    if corners:
+    if corners and complete:
         adapt = adapt_arm(arm, intended, page, ink, warp_metrics)
         log.write("adapt.json", adapt)
         if hasattr(arm, "persist_z_shift"):

@@ -15,6 +15,7 @@ from rsi.arm import render_page
 from rsi.calibration import KeyMap, PageFrame, fit_plane_z, key_positions, paper_plane, taught_page_size_mm
 from rsi.config import ROOT
 from rsi.console import Console
+from rsi.deadband import JointDeadband
 from rsi.keyboard import BACKSPACE, ENTER, key_centres
 from rsi.strokes import Stroke, densify, split_at_corners
 
@@ -28,8 +29,16 @@ KEY_RESIDUAL_WARNING_M = 0.003
 MAX_SEQUENCE_ATTEMPTS = 40
 MAX_EXEC_RETRIES = 4
 SEQUENCE_TIMEOUT_S = 40.0
-STALL_EASE_MM = 0.7
-MAX_AUTO_EASE_MM = 6.0
+# The station (0.1.5) can freeze a move mid-way on the real arm: when a joint trails its command it
+# re-plans the move at a lower speed, and a re-planned move may never count as arrived. Seen as the
+# pen resting in one spot for 27 s (runs/20261129-160222). It only re-plans for joints measured
+# above 0.1 rad/s, so `draw_joint_speed` stays under that; the watchdog below covers the rest.
+MOVE_GRACE_S = 3.0  # on top of the travel time: the station itself allows 2 s to settle
+MAX_MOVE_ATTEMPTS = 4
+JAM_EASE_MM = 0.5
+MAX_AUTO_EASE_MM = 3.0
+WARM_UP_MM = 8.0
+WARM_UP_LIFT_MM = 6.0
 NEEDS_STOP = re.compile(r"Waypoint (\d+) requires a stop or reversal")
 
 
@@ -48,6 +57,17 @@ def load_calibration(path: Path, layout_name: str) -> Calibration:
         keys=key_positions(raw_keys, key_centres(layout_name)) if raw_keys else None,
         key_quaternion=taught.get("key_quaternion"),
     )
+
+
+class PenJammed(RuntimeError):
+    """The arm settled well short of a pen-down target: the paper is holding the pen back."""
+
+
+def _orientation_model(orientation: dict):
+    from hebbian_rua.client.contract.station_api import GraspOrientation, QuaternionOrientation
+    from pydantic import TypeAdapter
+
+    return TypeAdapter(GraspOrientation | QuaternionOrientation).validate_python(orientation)
 
 
 def _reachable(preview) -> bool:
@@ -86,10 +106,16 @@ class RuaArm:
         pen = config.get("pen", {})
         self.pen_longer_mm = pen.get("longer_mm", 0.0)  # the tip reaches further than the pen the page was taught with
         self.pen_press_mm = pen.get("press_mm", 0.0)  # drive this far below contact while drawing
-        self.max_joint_speed = config["rua"]["max_joint_speed"]
+        rua = config["rua"]
+        self.max_joint_speed = rua["max_joint_speed"]
+        self.draw_joint_speed = rua.get("draw_joint_speed", self.max_joint_speed)  # pen on or leaving the paper
+        # The real arm draws one joint move per waypoint, so every move can be watched, retried and learned from.
+        self.stepwise = bool(self.drawing.get("point_to_point", False))
+        self.deadband = JointDeadband() if self.stepwise and rua.get("deadband_compensation", True) else None
+        self._joints: list[float] | None = None  # as last measured; None when something else moved the arm
         # Drawing points straight down at a fixed jaw yaw: a 5-joint SO-101 cannot hold one taught
         # orientation across the page, and a downward marker's tip stays on the approach axis at any yaw.
-        yaw = config["rua"]["jaw_yaw_degrees"]
+        yaw = rua["jaw_yaw_degrees"]
         self.draw_orientation = {"kind": "grasp", "approach": "down", "jaw_yaw_degrees": yaw}
         # The nub sits off that axis, so typing repeats the orientation held while teaching the keys.
         quaternion = calibration.key_quaternion
@@ -102,8 +128,10 @@ class RuaArm:
         self.needed_keys = set(self.typing["typeable"]) | {ENTER, BACKSPACE}
         self.drawn: list[Stroke] = []
         self.extra_stops = 0  # waypoints RUA would not pass through, made into stops
-        self._auto_ease_mm = 0.0  # automatic Z lift added if pen friction stalls a stroke
-        self.round_stalls = 0  # friction stalls / timeouts observed in the current round
+        self._auto_ease_mm = 0.0  # pen height added because the paper held the pen back
+        self.round_stalls = 0  # times the paper held the pen back this round (adapt.py reads it)
+        self.round_freezes = 0  # moves the station froze this round; each was stopped and sent again
+        self.round_abandoned = 0  # strokes given up part-way this round: the page is not the plan
         self._cal_path = ROOT / backend["calibration"] if backend.get("calibration") else None
 
     @classmethod
@@ -173,16 +201,10 @@ class RuaArm:
 
     async def check_reach(self, arm) -> None:
         """Fail before moving if any drawing-area corner or key pose is out of reach."""
-        from hebbian_rua.client.contract.station_api import GraspOrientation, QuaternionOrientation
-        from pydantic import TypeAdapter
-
-        orientation = TypeAdapter(GraspOrientation | QuaternionOrientation)
         unreachable = [
             label
             for label, pose in self._reach_targets().items()
-            if not _reachable(
-                await arm.preview_pose(pose["position"], orientation.validate_python(pose["orientation"]))
-            )
+            if not _reachable(await arm.preview_pose(pose["position"], _orientation_model(pose["orientation"])))
         ]
         if unreachable:
             raise RuntimeError(f"Out of reach in this orientation: {', '.join(sorted(unreachable))}")
@@ -240,21 +262,33 @@ class RuaArm:
             {"goal": goal, "waypoints": [{"at": at} for at in waypoints], "max_joint_speed": self.max_joint_speed}
         )
 
-    def _raise_step_z(self, step: tuple[dict, list[dict]], delta_mm: float) -> tuple[dict, list[dict]]:
-        """Shift a step's goal and waypoints upward along the page normal by delta_mm."""
-        delta = [1e-3 * delta_mm * n for n in self.calibration.page.normal]
+    def start_round(self) -> None:
+        self.round_stalls = self.round_freezes = self.round_abandoned = 0
 
-        def shift(pose: dict) -> dict:
-            return {**pose, "position": [p + d for p, d in zip(pose["position"], delta)]}
+    def round_report(self) -> dict:
+        """What the arm itself noticed while drawing this round, for the round's log."""
+        return {
+            "pen_jams": self.round_stalls,
+            "station_freezes": self.round_freezes,
+            "abandoned_strokes": self.round_abandoned,
+            "pen_longer_mm": round(self.pen_longer_mm, 2),
+            "deadband_mrad": self.deadband.table_mrad() if self.deadband else None,
+        }
 
-        goal, waypoints = step
-        return shift(goal), [shift(w) for w in waypoints]
+    async def _run(self, steps: list[tuple[dict, list[dict]]]) -> None:
+        """Run moves in order: one watched joint move each on the real arm, one action sequence in the sim."""
+        if not self.stepwise:
+            await self._run_sequence(steps)
+            return
+        for goal, waypoints in steps:
+            for pose in (*waypoints, goal):
+                await self._goto(pose)
 
-    async def _run(self, steps: list[tuple[dict, list[dict]]], *, allow_ease: bool = False) -> None:
-        """Run moves as one action sequence, self-correcting joint reversals and execution stalls."""
+    async def _run_sequence(self, steps: list[tuple[dict, list[dict]]]) -> None:
+        """Run moves as one action sequence, self-correcting joint reversals and execution failures."""
         from hebbian_rua.client.contract.station_api import ActionSequenceCompleted
 
-        steps, exec_retries, same_step_fails = list(steps), 0, 0
+        steps, exec_retries = list(steps), 0
         for _ in range(MAX_SEQUENCE_ATTEMPTS):
             try:
                 record = await asyncio.wait_for(
@@ -262,22 +296,9 @@ class RuaArm:
                     timeout=SEQUENCE_TIMEOUT_S,
                 )
             except TimeoutError:
-                try:
-                    await self.lease.stop_arm(self.arm_name)
-                    await asyncio.sleep(0.3)
-                except Exception:
-                    pass
-                self.round_stalls += 2
-                if allow_ease and self._auto_ease_mm + STALL_EASE_MM <= MAX_AUTO_EASE_MM:
-                    self.pen_longer_mm += STALL_EASE_MM
-                    self._auto_ease_mm += STALL_EASE_MM
-                    print(
-                        f"Action sequence timed out (pen pressure?): stopped arm and easing pen height +{STALL_EASE_MM:.1f} mm "
-                        f"(total longer_mm={self.pen_longer_mm:.1f} mm)",
-                        flush=True,
-                    )
-                else:
-                    print(f"Action sequence timed out after {SEQUENCE_TIMEOUT_S:.0f}s; stopped arm and skipping remaining step.", flush=True)
+                # Stop first: the station refuses the next sequence while this one still counts as running.
+                await self.lease.stop_arm(self.arm_name)
+                print(f"Action sequence timed out after {SEQUENCE_TIMEOUT_S:.0f}s; skipping its remaining steps.", flush=True)
                 return
             if isinstance(record.phase, ActionSequenceCompleted):
                 return
@@ -292,46 +313,148 @@ class RuaArm:
                 continue
             if stage != "execution" or not isinstance(step, int) or not (0 <= step < len(steps)):
                 break
-            same_step_fails = same_step_fails + 1 if step == 0 else 1
             exec_retries += 1
             if exec_retries > MAX_EXEC_RETRIES:
-                if len(steps) > 1:
-                    print(f"Skipping stuck step after {MAX_EXEC_RETRIES} retries; continuing stroke.", flush=True)
-                    steps = steps[step + 1 :]
-                    exec_retries, same_step_fails = 0, 0
-                    continue
-                return
+                break
+            print(f"Resuming from step {step} ({exec_retries}/{MAX_EXEC_RETRIES}): {failure}", flush=True)
             steps = steps[step:]
             steps[0] = (steps[0][0], [])
-            if allow_ease and same_step_fails >= 2 and self._auto_ease_mm + STALL_EASE_MM <= MAX_AUTO_EASE_MM:
-                self.round_stalls += 1
-                self.pen_longer_mm += STALL_EASE_MM
-                self._auto_ease_mm += STALL_EASE_MM
-                steps = [self._raise_step_z(s, STALL_EASE_MM) for s in steps]
-                print(
-                    f"Pen friction detected: easing pen height +{STALL_EASE_MM:.1f} mm "
-                    f"(total longer_mm={self.pen_longer_mm:.1f} mm)",
-                    flush=True,
-                )
-            else:
-                print(f"Resuming stroke from step {step} ({exec_retries}/{MAX_EXEC_RETRIES}): {failure}", flush=True)
             await asyncio.sleep(0.3)
         raise RuntimeError(f"Action sequence did not complete: {record.phase}")
 
-    async def draw_polyline(self, points_mm: Stroke) -> None:
+    async def _solve(self, pose: dict) -> list[float]:
+        """The joint angles the station's own solver gives for `pose`."""
+        arm = self.station.arm(self.arm_name)
+        preview = await arm.preview_pose(pose["position"], _orientation_model(pose["orientation"]))
+        if not _reachable(preview):
+            raise RuntimeError(f"Out of reach: {[round(1000 * p) for p in pose['position']]} mm")
+        return list(preview.outcome.pose.joints)
+
+    async def _measured_joints(self) -> list[float]:
+        if self._joints is None:
+            measured = (await self.station.arm(self.arm_name).state()).measured_joints
+            if measured is None:
+                raise RuntimeError("The station reports no joint angles; is the arm connected?")
+            self._joints = list(measured)
+            if self.deadband:
+                self.deadband.start_from(self._joints)
+        return self._joints
+
+    async def _goto(self, pose: dict, *, speed: float | None = None, pen_down: bool = False) -> None:
+        """One joint move to `pose`, sent again if the station freezes it or the arm settles short."""
+        target = await self._solve(pose)
+        for _ in range(MAX_MOVE_ATTEMPTS):
+            outcome = await self._move_joints(target, speed or self.max_joint_speed)
+            if outcome == "completed":
+                return
+            if outcome == "stopped_short" and pen_down:
+                raise PenJammed(f"the pen stuck short of {[round(1000 * p) for p in pose['position']]} mm")
+        raise RuntimeError(f"The arm did not reach {[round(1000 * p) for p in pose['position']]} mm")
+
+    async def _move_joints(self, target: list[float], speed: float) -> str:
+        """Send one move and report how it ended: "completed", "stopped_short" or "frozen"."""
+        start = await self._measured_joints()
+        command = self.deadband.command(target) if self.deadband else target
+        result = await self._send(command, start, speed)
+        if result is not None and result.outcome == "rejected" and command != target:
+            # At the edge of reach the lead can push a joint past its limit; the plain target is still valid.
+            command = target
+            result = await self._send(command, start, speed)
+        if result is None:
+            await self._unfreeze()
+            return "frozen"
+        achieved = getattr(getattr(result.record, "phase", None), "achieved", None)
+        if result.outcome not in ("completed", "stopped_short") or achieved is None:
+            self._joints = None
+            raise RuntimeError(f"Move ended {result.outcome}: {result.detail}")
+        self._joints = list(achieved.joints)
+        if self.deadband and result.outcome == "completed":
+            self.deadband.observe(command, self._joints)
+        return str(result.outcome)
+
+    async def _send(self, command: list[float], start: list[float], speed: float):
+        """The station's answer to one joint move, or None if it has not answered within the move's time budget."""
+        travel = max(abs(to - at) for to, at in zip(command, start))
+        try:
+            return await asyncio.wait_for(
+                self.lease.arm(self.arm_name).move_to_joints(command, max_joint_speed=speed),
+                timeout=MOVE_GRACE_S + 1.5 * travel / speed,
+            )
+        except TimeoutError:
+            return None
+
+    async def _unfreeze(self) -> None:
+        """End a move the station has frozen, leaving the arm ready for the same move again."""
+        await self.lease.stop_arm(self.arm_name)
+        await asyncio.sleep(0.3)
+        self._joints = None
+        self.round_freezes += 1
+        print("The station froze a move part-way; stopped it and sending it again.", flush=True)
+
+    async def _warm_up(self) -> None:
+        """Swing every joint both ways above the page, so the dead-band is known before the pen touches down."""
+        if self.deadband is None or self.deadband.learned():
+            return
+        x, y = self.drawing["width_mm"] / 2, self.drawing["height_mm"] / 2
+        lift, side, rise = self.drawing["lift_mm"], WARM_UP_MM, WARM_UP_LIFT_MM
+        across = [((x + side, y + side), lift), ((x - side, y - side), lift)]
+        up_down = [((x, y), lift + rise), ((x, y), lift - rise)]
+        try:
+            for xy, height in (*across, across[0], *up_down, up_down[0]):
+                await self._goto(self._page_pose(xy, height), speed=self.draw_joint_speed)
+        except RuntimeError as error:
+            print(f"Dead-band warm-up cut short ({error}); it is learned while drawing instead.", flush=True)
+
+    def _ease_pen(self) -> None:
+        self.pen_longer_mm += JAM_EASE_MM
+        self._auto_ease_mm += JAM_EASE_MM
+        self.round_stalls += 1
+        print(f"The paper held the pen back: raising it {JAM_EASE_MM:.1f} mm (now {self.pen_longer_mm:+.1f} mm).", flush=True)
+
+    async def _pen_to(self, point: tuple[float, float]) -> None:
+        """Slide the pen to `point` on the paper, raising it a little each time the paper holds it back."""
+        while True:
+            try:
+                await self._goto(self._page_pose(point), speed=self.draw_joint_speed, pen_down=True)
+                return
+            except PenJammed:
+                if self._auto_ease_mm + JAM_EASE_MM > MAX_AUTO_EASE_MM:
+                    raise
+                self._ease_pen()
+
+    async def _draw_stepwise(self, points_mm: Stroke) -> None:
+        """Pen down at the first point, one watched move to each waypoint, pen up wherever it got to."""
+        lift, reached = self.drawing["lift_mm"], points_mm[0]
+        await self._warm_up()
+        await self._goto(self._page_pose(reached, lift))
+        try:
+            for point in densify(points_mm, self.drawing["waypoint_spacing_mm"]):
+                await self._pen_to(point)
+                reached = point
+        except RuntimeError as error:
+            self.round_abandoned += 1
+            print(f"Stroke abandoned at {reached}: {error}", flush=True)
+        finally:
+            # Slow, like the drawing: a frozen fast lift would leave the pen resting on the paper.
+            await self._goto(self._page_pose(reached, lift), speed=self.draw_joint_speed)
+
+    def _sequence_steps(self, points_mm: Stroke) -> list[tuple[dict, list[dict]]]:
+        """One continuous move per gently turning piece, with a stop at each sharp corner."""
         lift = self.drawing["lift_mm"]
         start, end = points_mm[0], points_mm[-1]
         steps = [(self._page_pose(start, lift), []), (self._page_pose(start), [])]
-        point_to_point = self.drawing.get("point_to_point", False)
         for piece in split_at_corners(points_mm, self.drawing["corner_split_degrees"]):
             dense = densify(piece, self.drawing["waypoint_spacing_mm"])
-            if point_to_point:
-                steps.extend((self._page_pose(p), []) for p in dense[1:])
-            else:
-                steps.append((self._page_pose(dense[-1]), [self._page_pose(p) for p in dense[1:-1]]))
+            steps.append((self._page_pose(dense[-1]), [self._page_pose(p) for p in dense[1:-1]]))
         steps.append((self._page_pose(end, lift), []))
+        return steps
+
+    async def draw_polyline(self, points_mm: Stroke) -> None:
         try:
-            await self._run(steps, allow_ease=True)
+            if self.stepwise:
+                await self._draw_stepwise(points_mm)
+            else:
+                await self._run(self._sequence_steps(points_mm))
         finally:
             self.drawn.append(list(points_mm))
 
@@ -361,6 +484,7 @@ class RuaArm:
             return render_page(self.drawn, self.config, with_faults=True)
         if self.config["rua"].get("rehome_for_photo", False):
             await self.lease.arm(self.arm_name).rehome()
+            self._joints = None
         else:
             await self._park_for_photo()
         await asyncio.sleep(0.25)

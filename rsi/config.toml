@@ -117,7 +117,10 @@ repeat_per_s = 12.0
 
 [rua]
 arm = ""                       # empty: the station's only arm
-max_joint_speed = 0.5          # rad/s
+max_joint_speed = 0.5          # rad/s, for travel in the air
+draw_joint_speed = 0.09        # rad/s with the pen on or leaving the paper (real arm). Keep it under 0.1: above
+                               # that the station re-plans lagging moves and can freeze one, pen down (rua_arm.py)
+deadband_compensation = true   # real arm: lead each joint past its target by its measured resting error (deadband.py)
 jaw_yaw_degrees = 90.0         # yaw 0 needs wrist roll beyond its calibrated range
 rehome_for_photo = false       # stay lifted at stroke end instead of rehoming onto the paper
 
@@ -133,6 +136,6 @@ camera = "overhead"            # the RUA camera name of the overhead webcam
 camera_corners = "calibration/camera.json"   # the drawing area's corners in the camera frame (`rsi corners`)
 virtual_keyboard = false
 loop = { new_sheet_pause = true }
-drawing = { width_mm = 130, height_mm = 75, offset_mm = [20, 5], waypoint_spacing_mm = 16, lift_mm = 14, point_to_point = true }
+drawing = { width_mm = 130, height_mm = 75, offset_mm = [20, 5], waypoint_spacing_mm = 30, lift_mm = 14, point_to_point = true }
 tidy = { min_segment_mm = 6.0, min_stroke_mm = 8.0 }
 pen = { longer_mm = 0.0 }
