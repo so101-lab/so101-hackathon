@@ -20,22 +20,25 @@ BACKENDS = ("mock", "rua-sim", "real")
 
 
 @contextlib.asynccontextmanager
-async def open_arm(backend: str, config: dict, console: Console):
+async def open_arm(backend: str, config: dict, console: Console, *, require_keys: bool = True):
     if backend == "mock":
         yield MockArm(console, config)
         return
     from rsi.rua_arm import RuaArm  # needs the rua extra
 
-    async with RuaArm.connect(config, config["backends"][backend], console) as arm:
+    async with RuaArm.connect(config, config["backends"][backend], console, require_keys=require_keys) as arm:
         yield arm
 
 
-def backend_config(backend: str, pen: str | None = None) -> dict:
+def backend_config(backend: str, pen: str | None = None, camera: str | None = None) -> dict:
     """The config with the pen applied, the backend's own loop settings and its camera corners, if it has any."""
     config = load_config()
     print(describe(apply_pen(config, ROOT, pen)), flush=True)
     settings = config["backends"].get(backend, {})
-    config["loop"] |= settings.get("loop", {})
+    if camera is not None and backend in config["backends"]:
+        settings["camera"] = camera
+    for section in ("loop", "drawing", "pen"):
+        config[section] |= settings.get(section, {})
     if corners_file := settings.get("camera_corners"):
         config["loop"]["camera_corners"] = load_corners(ROOT / corners_file)
         if config["loop"]["camera_corners"] is None:
@@ -48,7 +51,7 @@ def backend_config(backend: str, pen: str | None = None) -> dict:
 
 async def mark_corners(args: argparse.Namespace) -> None:
     """Draw a tick at each corner of the drawing area and save the camera frame to click them on."""
-    config = backend_config(args.backend, args.pen)
+    config = backend_config(args.backend, args.pen, args.camera)
     width, height, tick = config["drawing"]["width_mm"], config["drawing"]["height_mm"], 10
     ticks = [
         [(tick, 0), (0, 0), (0, tick)],
@@ -59,7 +62,7 @@ async def mark_corners(args: argparse.Namespace) -> None:
     console = Console()
     console.listen_to_stdin()
     await console.wait_for_enter("Put a sheet down, then press Enter. The arm draws a tick at each corner.")
-    async with open_arm(args.backend, config, console) as arm:
+    async with open_arm(args.backend, config, console, require_keys=False) as arm:
         for stroke in ticks:
             await arm.draw_polyline(stroke)
         frame = await arm.photograph()
@@ -72,7 +75,7 @@ async def mark_corners(args: argparse.Namespace) -> None:
 
 
 async def run(args: argparse.Namespace) -> None:
-    config = backend_config(args.backend, args.pen)
+    config = backend_config(args.backend, args.pen, args.camera)
     if args.subject is not None:
         config["loop"]["subject"] = args.subject.lower()
     if args.reference is not None:
@@ -91,7 +94,7 @@ async def run(args: argparse.Namespace) -> None:
         )
     paste = args.paste or config["typing"]["paste_instead_of_type"]
     run_dir = Path(args.resume).resolve() if args.resume else _run_dir(config, args.name)
-    async with open_arm(args.backend, config, console) as arm:
+    async with open_arm(args.backend, config, console, require_keys=not paste or bool(first_goal)) as arm:
         await run_loop(
             arm,
             console,
@@ -114,7 +117,7 @@ async def plot_file(args: argparse.Namespace) -> None:
     """The arm as a pen plotter: draw a strokes file, or the test card, with no model."""
     from rsi.plot import load_strokes, make_test_card, plot
 
-    config = backend_config(args.backend, args.pen)
+    config = backend_config(args.backend, args.pen, args.camera)
     drawing = config["drawing"]
     if args.test_card:
         strokes, name = make_test_card(drawing["width_mm"], drawing["height_mm"]), "test-card"
@@ -125,7 +128,7 @@ async def plot_file(args: argparse.Namespace) -> None:
     console = Console()
     console.listen_to_stdin()
     run_dir = _run_dir(config, f"plot-{args.name or name}")
-    async with open_arm(args.backend, config, console) as arm:
+    async with open_arm(args.backend, config, console, require_keys=False) as arm:
         await plot(strokes, arm, console, config, run_dir, clean_up=not args.as_is)
     if args.test_card:
         try:
@@ -368,6 +371,7 @@ def main() -> None:
         "--planner", choices=["strokes", "picture"], help="picture: a picture model draws, code traces it"
     )
     run_parser.add_argument("--paste", action="store_true", help="Paste each next goal instead of typing it")
+    run_parser.add_argument("--camera", help="Override the backend's RUA camera name (pass '' to skip camera)")
     run_parser.add_argument(
         "--type-first", metavar="FILE", help="The arm types this file's text as round 1's goal (stage version)"
     )
@@ -377,8 +381,10 @@ def main() -> None:
     corners_parser = commands.add_parser("corners", help="Mark the drawing area's corners for the camera crop")
     corners_parser.add_argument("--backend", choices=BACKENDS, default="real")
     corners_parser.add_argument("--pen")
-    teach_parser = commands.add_parser("teach", help="Teach the page corners and keys on the real arm")
+    corners_parser.add_argument("--camera", help="Override the backend's RUA camera name")
+    teach_parser = commands.add_parser("teach", help="Teach the page corners (and optionally keys) on the real arm")
     teach_parser.add_argument("--out", default="calibration/real.json")
+    teach_parser.add_argument("--page-only", action="store_true", help="Teach only the 3 page corners (no keyboard)")
     plot_parser = commands.add_parser("plot", help="Draw a strokes file or the test card, with no model")
     plot_parser.add_argument(
         "strokes", nargs="?", help="JSON list of strokes, each a list of [x, y] in drawing-area mm"
@@ -387,6 +393,7 @@ def main() -> None:
     plot_parser.add_argument("--backend", choices=BACKENDS, default="mock")
     plot_parser.add_argument("--as-is", action="store_true", help="Skip the stroke clean-up (tidy)")
     plot_parser.add_argument("--pen", help="The pen in the gripper. Default: pen.name in config.toml")
+    plot_parser.add_argument("--camera", help="Override the backend's RUA camera name (pass '' to skip camera)")
     plot_parser.add_argument("--name", help="Suffix for the log folder. Default: the file's name")
     quickdraw_parser = commands.add_parser("quickdraw", help="Download Quick, Draw! doodles as strokes and pages")
     quickdraw_parser.add_argument("categories", nargs="+", help='Quick, Draw! words, e.g. cat house "hot air balloon"')
@@ -471,4 +478,4 @@ def main() -> None:
     from rsi.rua_arm import teach
 
     typing = load_config()["typing"]
-    asyncio.run(teach(ROOT / args.out, typing["taught_keys"], typing["layout"]))
+    asyncio.run(teach(ROOT / args.out, typing["taught_keys"], typing["layout"], page_only=args.page_only))

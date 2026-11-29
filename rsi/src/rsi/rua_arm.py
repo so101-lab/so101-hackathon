@@ -32,15 +32,16 @@ NEEDS_STOP = re.compile(r"Waypoint (\d+) requires a stop or reversal")
 @dataclass(frozen=True)
 class Calibration:
     page: PageFrame
-    keys: KeyMap
+    keys: KeyMap | None
     key_quaternion: list[float] | None
 
 
 def load_calibration(path: Path, layout_name: str) -> Calibration:
     taught = json.loads(path.read_text())
+    raw_keys = taught.get("keys")
     return Calibration(
         page=paper_plane(*(taught["page"][corner] for corner in PAGE_CORNERS)),
-        keys=key_positions(taught["keys"], key_centres(layout_name)),
+        keys=key_positions(raw_keys, key_centres(layout_name)) if raw_keys else None,
         key_quaternion=taught.get("key_quaternion"),
     )
 
@@ -55,12 +56,26 @@ def _reachable(preview) -> bool:
 
 class RuaArm:
     def __init__(
-        self, station, lease, arm_name: str, calibration: Calibration, config: dict, backend: dict, console: Console
+        self,
+        station,
+        lease,
+        arm_name: str,
+        calibration: Calibration,
+        config: dict,
+        backend: dict,
+        console: Console,
+        *,
+        require_keys: bool = True,
     ):
+        if require_keys and calibration.keys is None:
+            raise RuntimeError(
+                "No keyboard keys in calibration. Pass --paste to run without typing, or run `rsi teach` with keys."
+            )
         self.station = station
         self.lease = lease
         self.arm_name = arm_name
         self.calibration = calibration
+        self.require_keys = require_keys
         self.config = config
         self.drawing = config["drawing"]
         self.typing = config["typing"]
@@ -86,14 +101,18 @@ class RuaArm:
 
     @classmethod
     @asynccontextmanager
-    async def connect(cls, config: dict, backend: dict, console: Console):
+    async def connect(cls, config: dict, backend: dict, console: Console, *, require_keys: bool = True):
         from hebbian_rua import StationClient
         from hebbian_rua.client.contract.station_api import ArmMode
 
         calibration = load_calibration(ROOT / backend["calibration"], config["typing"]["layout"])
+        if require_keys and calibration.keys is None:
+            raise RuntimeError(
+                "No keyboard keys in calibration. Pass --paste to run without typing, or run `rsi teach` with keys."
+            )
         if backend.get("sim_keyboard"):
             await console.listen_to_sim_keyboard(config["sim_keyboard"]["events_port"])
-        if calibration.keys.residual_m > KEY_RESIDUAL_WARNING_M:
+        if require_keys and calibration.keys is not None and calibration.keys.residual_m > KEY_RESIDUAL_WARNING_M:
             console.show(
                 f"Warning: key teach fits to {calibration.keys.residual_m * 1000:.1f} mm RMS; reteach the keys"
             )
@@ -105,7 +124,7 @@ class RuaArm:
                     enabled = await arm.enable()
                     if not enabled.completed:
                         raise RuntimeError(f"Could not enable the arm: {enabled}")
-                rua_arm = cls(station, lease, arm_name, calibration, config, backend, console)
+                rua_arm = cls(station, lease, arm_name, calibration, config, backend, console, require_keys=require_keys)
                 await rua_arm.check_reach(arm)
                 yield rua_arm
 
@@ -117,6 +136,8 @@ class RuaArm:
         return self._pose(position, self.draw_orientation)
 
     def _key_pose(self, char: str, height_mm: float) -> dict:
+        if self.calibration.keys is None:
+            raise RuntimeError("No keyboard keys in calibration; run `rsi teach` with keys or pass --paste.")
         centre = self.calibration.keys.centres[char]
         position = [c + 1e-3 * height_mm * n for c, n in zip(centre, self.calibration.keys.normal)]
         return self._pose(position, self.key_orientation)
@@ -129,6 +150,8 @@ class RuaArm:
         width, height, lift = self.drawing["width_mm"], self.drawing["height_mm"], self.drawing["lift_mm"]
         corners = [(0, 0), (width, 0), (0, height), (width, height)]
         targets = {f"page {c} +{h} mm": self._page_pose(c, h) for c in corners for h in (0, lift)}
+        if not self.require_keys or self.calibration.keys is None:
+            return targets
         heights = (self.typing["hover_mm"], -self.typing["press_mm"])
         return targets | {f"key {k!r} {h:+} mm": self._key_pose(k, h) for k in self.needed_keys for h in heights}
 
@@ -207,18 +230,18 @@ class RuaArm:
     async def photograph(self) -> bytes:
         if not self.camera:
             return render_page(self.drawn, self.config, with_faults=True)
-        # shortcut: rehome parks at the pose held when the arm was enabled; teach a park pose if that blocks the camera.
-        await self.lease.arm(self.arm_name).rehome()
+        if self.config["rua"].get("rehome_for_photo", False):
+            await self.lease.arm(self.arm_name).rehome()
         return (await self.station.camera_jpeg(self.camera)).jpeg
 
     def new_page(self) -> None:
         self.drawn = []
 
 
-async def teach(path: Path, key_names: list[str], layout_name: str) -> None:
+async def teach(path: Path, key_names: list[str], layout_name: str, *, page_only: bool = False) -> None:
     """Record tool poses with torque off while a person holds the tool on each point.
 
-    Hold the marker pointing straight down on the page corners, and the nub as it will type on the keys.
+    Hold the marker pointing straight down on the page corners, and (unless page_only) the nub as it will type on the keys.
     """
     from hebbian_rua import StationClient
 
@@ -240,9 +263,27 @@ async def teach(path: Path, key_names: list[str], layout_name: str) -> None:
         page = {
             c: list((await record(f"Touch the marker tip to {PAGE_CORNER_HINTS[c]}")).position) for c in PAGE_CORNERS
         }
-        key_tools = {k: await record(f"Rest the stylus nub on the {k!r} key without pressing") for k in key_names}
+        key_tools = (
+            {}
+            if page_only
+            else {k: await record(f"Rest the stylus nub on the {k!r} key without pressing") for k in key_names}
+        )
+    data: dict = {"page": page}
+    if page_only:
+        if path.is_file():
+            existing = json.loads(path.read_text())
+            for field in ("keys", "key_quaternion"):
+                if field in existing:
+                    data[field] = existing[field]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=2))
+        print(f"Saved page corners to {path} (no keys taught). Next: rsi plot --test-card --backend real")
+        return
     keys = {k: list(tool.position) for k, tool in key_tools.items()}
     # shortcut: typing repeats the first key's orientation; hold the nub the same way on every key.
     key_quaternion = list(next(iter(key_tools.values())).quaternion)
-    path.write_text(json.dumps({"page": page, "keys": keys, "key_quaternion": key_quaternion}, indent=2))
+    data["keys"] = keys
+    data["key_quaternion"] = key_quaternion
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2))
     print(f"Key fit RMS: {key_positions(keys, key_centres(layout_name)).residual_m * 1000:.2f} mm")

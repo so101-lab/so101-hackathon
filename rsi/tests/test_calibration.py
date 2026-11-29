@@ -78,3 +78,25 @@ def test_layouts_share_the_letter_block_and_have_their_key_counts():
         assert (keys["q"].x, keys["q"].y) == (2.0, 1.0) and (keys["/"].x, keys["/"].y) == (11.75, 3.0)
         assert (keys[" "].x, keys[ENTER].x, keys[BACKSPACE].x) == (6.875, 13.875, 14.0)
     assert layout("ansi-75")["esc"].y == -1 and layout("ansi-60").get("esc") is None
+
+
+def test_load_calibration_allows_page_only_and_skips_key_reach(tmp_path):
+    import json
+    from rsi.config import load_config
+    from rsi.console import Console
+    from rsi.rua_arm import RuaArm, load_calibration
+
+    cal_path = tmp_path / "real.json"
+    cal_path.write_text(json.dumps({"page": {"origin": [0.12, 0.03, 0.0], "x_corner": [0.26, 0.03, 0.0], "y_corner": [0.12, 0.12, 0.0]}}))
+    cal = load_calibration(cal_path, "ansi-75")
+    assert cal.keys is None
+
+    config = load_config()
+    backend = config["backends"]["real"]
+    arm = RuaArm(None, None, "arm", cal, config, backend, Console(), require_keys=False)
+    targets = arm._reach_targets()
+    assert len(targets) == 8
+    assert all(k.startswith("page ") for k in targets)
+
+    with pytest.raises(RuntimeError, match="No keyboard keys"):
+        RuaArm(None, None, "arm", cal, config, backend, Console(), require_keys=True)
