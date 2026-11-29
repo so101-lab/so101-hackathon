@@ -70,7 +70,7 @@ uv run rsi run --backend real --resume runs/<run>   # carry on a run that stoppe
 - **Key repeat:** in the sim, each press holds the key down for about 0.65 s. Turn key repeat off on the machine the keyboard is plugged into, or a held key will type twice.
 - **Subjects other than a cat:** type any goal. No reference picture is needed.
 - **The RUA SDK version** in `pyproject.toml` (0.1.5) must match the station's version.
-- **The real station:** start `rua serve` with the arm's profile and the overhead camera (`--camera overhead=<device>`). See RUA's `docs/hardware.md`. On connect, the RUA backend previews every drawing-area corner and every key, and stops before moving if any is out of reach.
+- **The real station:** start `rua serve` with the arm's profile and the overhead camera (`--camera overhead=<device>`). See RUA's `docs/hardware.md`. On connect, the RUA backend previews every drawing-area corner and every key, and stops before moving if any is out of reach. If the station log says `All SO-101 motors must start with torque off` (the motors keep their torque when the computer restarts), hold the arm and run `rua disable --config /tmp/hebbian-station/arm.json` before `../scripts/up-real.sh`, which wipes that folder.
 
 ## Teach the real arm
 

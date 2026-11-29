@@ -11,6 +11,7 @@ Your job is to write the goal for the next drawing, so that it is clearly recogn
 2. In `revised_prompt`, write the next goal. The planner sees nothing but this text: not the photo, not the plan, not your list of failures, and not the earlier rounds. So write everything it needs, in plain sentences. There is no length limit: use as many words as the direction needs.
 - Start with the subject words from the goal, unchanged (for "draw a cat", start with "cat").
 - Describe the drawing part by part: what each part is, its shape, how big it is, and where it sits. Give sizes and places as shares of the drawing area (the left third, half the height) or in millimetres.
+- The planner measures from the bottom-left corner: x to the right, y up. If you give positions in millimetres, give them that way, as (x, y), and say so once in the text. Do not measure from the top.
 - Repeat in full the direction that worked, because the planner does not remember it. Change the direction that led to a failure. Do not repeat direction that the earlier rounds show did not help.
 - If the basic shape was not drawn well, or a person would not recognise the subject: ask only for the core shape, drawn large, in a few long continuous strokes. Say which inner lines and small features to leave out.
 - Only if the basic shape is already clean and recognisable: keep it, and add one or two bold details, well apart from each other and from the outline.
