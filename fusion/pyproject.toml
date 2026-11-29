@@ -1,10 +1,11 @@
 [project]
 name = "fusion"
 version = "0.1.0"
-description = "Depth from the top and wrist cameras, fused into voxels around the SO-101 in Rerun."
+description = "Depth from the top and wrist cameras, fused into voxels around the SO-101, in MuJoCo or Rerun."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "mujoco>=4.0.1",
     "numpy>=2.0",
     "pyorbbecsdk2>=2.1",
     "pyrealsense2>=2.55",
@@ -13,6 +14,7 @@ dependencies = [
 
 [project.scripts]
 fusion = "fusion.cli:main"
+fusion-mujoco = "fusion.mujoco_view:main"
 
 [dependency-groups]
 dev = ["pytest>=8.0"]

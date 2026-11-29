@@ -1,7 +1,7 @@
 # Frames: base_link is the arm's base (+X forward, +Y left, +Z up, metres).
 # Camera clouds are in the optical frame: +X right, +Y down, +Z out of the lens.
 
-station = "http://127.0.0.1:8792"
+station = "http://127.0.0.1:8792"  # Rerun viewer only: the RUA station's joint readings
 # The SO-101 model the station's joint names refer to, relative to this file.
 urdf = "../vendor/rua/examples/python/.venv/share/hebbian-robot-use/robots/so101/robot.urdf"
 rate_hz = 5.0
@@ -31,3 +31,6 @@ rpy_deg = [0.0, 0.0, 0.0]
 near_m = 0.07
 far_m = 0.50
 stride = 2
+
+[arm]  # MuJoCo viewer only: the pose the model starts in (the sim's rest pose); move it with the viewer's sliders
+start_joints_rad = { shoulder_pan = 0.0, shoulder_lift = -1.75, elbow_flex = 1.55, wrist_flex = 1.3, wrist_roll = -1.5 }
