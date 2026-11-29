@@ -4,7 +4,7 @@ from PIL import Image
 
 from rsi.arm import render_page
 from rsi.config import load_config
-from rsi.page import _perspective, ink_ratio, rectify
+from rsi.page import _perspective, ink_ratio, new_ink_pixels, rectify
 
 STROKES = [[(20, 20), (120, 20), (120, 70), (20, 70), (20, 20)], [(40, 45), (100, 45)]]
 
@@ -43,3 +43,16 @@ def test_rectify_recovers_the_page_from_a_slanted_camera_frame():
     doubled = {"corners_px": [(2 * x, 2 * y) for x, y in corners], "image_size": [1600, 1200]}
     again = rectify(buffer.getvalue(), doubled, drawing["width_mm"], drawing["height_mm"])
     assert 0.9 < ink_ratio(plan, again)["ink_ratio"] < 1.1
+
+
+def test_new_ink_pixels_detects_dark_mark_in_center():
+    from PIL import ImageDraw
+
+    blank = Image.new("RGB", (200, 200), "white")
+    marked = blank.copy()
+    ImageDraw.Draw(marked).line([(80, 100), (120, 100)], fill="black", width=6)
+    b1, b2 = io.BytesIO(), io.BytesIO()
+    blank.save(b1, "JPEG", quality=90)
+    marked.save(b2, "JPEG", quality=90)
+    assert new_ink_pixels(b1.getvalue(), b1.getvalue()) == 0
+    assert new_ink_pixels(b1.getvalue(), b2.getvalue()) > 100

@@ -353,6 +353,27 @@ async def guess_pages(args: argparse.Namespace) -> None:
         print(f"{total} of {votes * len(results)} first guesses name the {subject}.")
 
 
+async def find_pen_contact(args: argparse.Namespace) -> None:
+    """Lower the pen in small steps until the camera detects fresh ink, and save that flat Z to calibration."""
+    config = backend_config(args.backend, args.pen, args.camera)
+    console = Console()
+    console.listen_to_stdin()
+    cam = args.camera or "wrist"
+    cal_path = ROOT / config["backends"][args.backend]["calibration"]
+    await console.wait_for_enter(
+        f"Put paper under the arm, then press Enter. Stepping down {args.step_mm:.0f} mm at a time using camera '{cam}'."
+    )
+    async with open_arm(args.backend, config, console, require_keys=False) as arm:
+        await arm.find_contact(
+            cal_path,
+            camera=cam,
+            start_mm=args.start_mm,
+            step_mm=args.step_mm,
+            max_drop_mm=args.max_drop_mm,
+            ink_threshold_px=args.threshold,
+        )
+
+
 def main() -> None:
     load_dotenv(ROOT / ".env")
     parser = argparse.ArgumentParser(prog="rsi")
@@ -385,6 +406,16 @@ def main() -> None:
     teach_parser = commands.add_parser("teach", help="Teach the page corners (and optionally keys) on the real arm")
     teach_parser.add_argument("--out", default="calibration/real.json")
     teach_parser.add_argument("--page-only", action="store_true", help="Teach only the 3 page corners (no keyboard)")
+    touch_parser = commands.add_parser(
+        "touch", help="Auto-find pen contact height using camera ink feedback and save flat Z"
+    )
+    touch_parser.add_argument("--backend", choices=("real", "rua-sim"), default="real")
+    touch_parser.add_argument("--camera", default="wrist", help="RUA camera to watch for fresh ink (default: wrist)")
+    touch_parser.add_argument("--start-mm", type=float, default=0.0, help="Starting Z offset above current page Z (mm)")
+    touch_parser.add_argument("--step-mm", type=float, default=3.0, help="Step downward per probe (mm)")
+    touch_parser.add_argument("--max-drop-mm", type=float, default=42.0, help="Maximum total drop before stopping (mm)")
+    touch_parser.add_argument("--threshold", type=int, default=100, help="New dark pixels required to detect ink")
+    touch_parser.add_argument("--pen", help="The pen in the gripper. Default: pen.name in config.toml")
     plot_parser = commands.add_parser("plot", help="Draw a strokes file or the test card, with no model")
     plot_parser.add_argument(
         "strokes", nargs="?", help="JSON list of strokes, each a list of [x, y] in drawing-area mm"
@@ -474,6 +505,9 @@ def main() -> None:
         return
     if args.command == "corners":
         asyncio.run(mark_corners(args))
+        return
+    if args.command == "touch":
+        asyncio.run(find_pen_contact(args))
         return
     from rsi.rua_arm import teach
 

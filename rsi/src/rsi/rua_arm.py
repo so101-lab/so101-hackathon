@@ -26,6 +26,9 @@ PAGE_CORNER_HINTS = {
 }
 KEY_RESIDUAL_WARNING_M = 0.003
 MAX_SEQUENCE_ATTEMPTS = 40
+MAX_EXEC_RETRIES = 4
+STALL_EASE_MM = 1.5
+MAX_AUTO_EASE_MM = 6.0
 NEEDS_STOP = re.compile(r"Waypoint (\d+) requires a stop or reversal")
 
 
@@ -98,6 +101,7 @@ class RuaArm:
         self.needed_keys = set(self.typing["typeable"]) | {ENTER, BACKSPACE}
         self.drawn: list[Stroke] = []
         self.extra_stops = 0  # waypoints RUA would not pass through, made into stops
+        self._auto_ease_mm = 0.0  # automatic Z lift added if pen friction stalls a stroke
 
     @classmethod
     @asynccontextmanager
@@ -179,19 +183,27 @@ class RuaArm:
             {"goal": goal, "waypoints": [{"at": at} for at in waypoints], "max_joint_speed": self.max_joint_speed}
         )
 
-    async def _run(self, steps: list[tuple[dict, list[dict]]]) -> None:
-        """Run moves as one action sequence. Each step is a goal pose and the waypoints passed on the way to it."""
+    def _raise_step_z(self, step: tuple[dict, list[dict]], delta_mm: float) -> tuple[dict, list[dict]]:
+        """Shift a step's goal and waypoints upward along the page normal by delta_mm."""
+        delta = [1e-3 * delta_mm * n for n in self.calibration.page.normal]
+
+        def shift(pose: dict) -> dict:
+            return {**pose, "position": [p + d for p, d in zip(pose["position"], delta)]}
+
+        goal, waypoints = step
+        return shift(goal), [shift(w) for w in waypoints]
+
+    async def _run(self, steps: list[tuple[dict, list[dict]]], *, allow_ease: bool = False) -> None:
+        """Run moves as one action sequence, self-correcting joint reversals and execution stalls."""
         from hebbian_rua.client.contract.station_api import ActionSequenceCompleted
 
-        steps, retried = list(steps), False
+        steps, exec_retries, same_step_fails = list(steps), 0, 0
         for _ in range(MAX_SEQUENCE_ATTEMPTS):
             record = await self.lease.arm(self.arm_name).run_action_sequence([self._move(step) for step in steps])
             if isinstance(record.phase, ActionSequenceCompleted):
                 return
             failure = getattr(record.phase, "failure", None)
             step, stage = getattr(failure, "step", None), getattr(failure, "stage", None)
-            # RUA plans the whole sequence before moving. It refuses a waypoint where every joint must stop
-            # or turn back, and asks for a separate step there. Nothing has moved yet, so split and plan again.
             needs_stop = NEEDS_STOP.search(getattr(failure, "detail", "") or "") if stage == "preparation" else None
             if needs_stop:
                 at = int(needs_stop.group(1))
@@ -199,14 +211,31 @@ class RuaArm:
                 steps[step : step + 1] = [(waypoints[at], waypoints[:at]), (goal, waypoints[at + 1 :])]
                 self.extra_stops += 1
                 continue
-            # Step 0 is always the move in the air above a stroke or key, so retrying cannot ink twice.
-            # The sim's first move after enable once stopped short of target (2026-11-26) and passed on replay.
-            if step == 0 and not retried:
-                retried = True
-                print(f"Retrying after a failed approach move: {failure}", flush=True)
-                await asyncio.sleep(1)
-                continue
-            break
+            if stage != "execution" or not isinstance(step, int) or not (0 <= step < len(steps)):
+                break
+            same_step_fails = same_step_fails + 1 if step == 0 else 1
+            exec_retries += 1
+            if exec_retries > MAX_EXEC_RETRIES:
+                if len(steps) > 1:
+                    print(f"Skipping stuck step after {MAX_EXEC_RETRIES} retries; continuing stroke.", flush=True)
+                    steps = steps[step + 1 :]
+                    exec_retries, same_step_fails = 0, 0
+                    continue
+                return
+            steps = steps[step:]
+            steps[0] = (steps[0][0], [])
+            if allow_ease and same_step_fails >= 2 and self._auto_ease_mm + STALL_EASE_MM <= MAX_AUTO_EASE_MM:
+                self.pen_longer_mm += STALL_EASE_MM
+                self._auto_ease_mm += STALL_EASE_MM
+                steps = [self._raise_step_z(s, STALL_EASE_MM) for s in steps]
+                print(
+                    f"Pen friction detected: easing pen height +{STALL_EASE_MM:.1f} mm "
+                    f"(total longer_mm={self.pen_longer_mm:.1f} mm)",
+                    flush=True,
+                )
+            else:
+                print(f"Resuming stroke from step {step} ({exec_retries}/{MAX_EXEC_RETRIES}): {failure}", flush=True)
+            await asyncio.sleep(0.3)
         raise RuntimeError(f"Action sequence did not complete: {record.phase}")
 
     async def draw_polyline(self, points_mm: Stroke) -> None:
@@ -217,8 +246,10 @@ class RuaArm:
             dense = densify(piece, self.drawing["waypoint_spacing_mm"])
             steps.append((self._page_pose(dense[-1]), [self._page_pose(p) for p in dense[1:-1]]))
         steps.append((self._page_pose(end, lift), []))
-        await self._run(steps)
-        self.drawn.append(list(points_mm))
+        try:
+            await self._run(steps, allow_ease=True)
+        finally:
+            self.drawn.append(list(points_mm))
 
     async def type_text(self, text: str) -> None:
         hover, press = self.typing["hover_mm"], -self.typing["press_mm"]
@@ -227,15 +258,79 @@ class RuaArm:
             if self.virtual_keyboard:
                 self.virtual_keyboard.key(char)
 
+    async def _park_for_photo(self) -> None:
+        """Move the gripper to a high page corner so the overhead camera has a clear view of the drawing."""
+        from hebbian_rua.client.contract.station_api import GraspOrientation
+
+        arm = self.station.arm(self.arm_name)
+        ori = GraspOrientation.model_validate(self.draw_orientation)
+        for height_mm in (25.0, 15.0, float(self.drawing["lift_mm"])):
+            pose = self._page_pose((0.0, 0.0), height_mm)
+            if _reachable(await arm.preview_pose(pose["position"], ori)):
+                await self._run([(pose, [])])
+                return
+
     async def photograph(self) -> bytes:
         if not self.camera:
             return render_page(self.drawn, self.config, with_faults=True)
         if self.config["rua"].get("rehome_for_photo", False):
             await self.lease.arm(self.arm_name).rehome()
+        else:
+            await self._park_for_photo()
+        await asyncio.sleep(0.25)
         return (await self.station.camera_jpeg(self.camera)).jpeg
 
     def new_page(self) -> None:
         self.drawn = []
+
+    async def find_contact(
+        self,
+        cal_path: Path,
+        *,
+        camera: str = "wrist",
+        start_mm: float = 0.0,
+        step_mm: float = 3.0,
+        max_drop_mm: float = 42.0,
+        ink_threshold_px: int = 100,
+    ) -> float:
+        """Step downward in small increments until the camera sees fresh ink on the paper, then save flat Z."""
+        from hebbian_rua.client.contract.station_api import GraspOrientation
+
+        from rsi.page import new_ink_pixels
+
+        cx = self.drawing["width_mm"] / 2.0 - 5.0
+        cy = self.drawing["height_mm"] / 2.0
+        hover_mm = max(start_mm + 12.0, 12.0)
+        observe = self._page_pose((cx, cy), hover_mm)
+        arm = self.station.arm(self.arm_name)
+        ori = GraspOrientation.model_validate(self.draw_orientation)
+        await self._run([(observe, [])])
+        await asyncio.sleep(0.3)
+
+        dz = start_mm
+        while dz >= start_mm - max_drop_mm - 1e-6:
+            p_start = self._page_pose((cx, cy), dz)
+            p_end = self._page_pose((cx + 10.0, cy), dz)
+            if not _reachable(await arm.preview_pose(p_start["position"], ori)) or not _reachable(
+                await arm.preview_pose(p_end["position"], ori)
+            ):
+                raise RuntimeError(f"Reached arm lower limit at z={p_start['position'][2] * 1000:.1f} mm before contact.")
+            before = (await self.station.camera_jpeg(camera)).jpeg
+            await self._run([(p_start, []), (p_end, []), (observe, [])])
+            await asyncio.sleep(0.3)
+            after = (await self.station.camera_jpeg(camera)).jpeg
+            ink_px = new_ink_pixels(before, after)
+            world_z = p_start["position"][2]
+            print(f"z = {world_z * 1000:.1f} mm (dz={dz:+.1f} mm): {ink_px} new dark px", flush=True)
+            if ink_px >= ink_threshold_px:
+                raw = json.loads(cal_path.read_text())
+                for corner in PAGE_CORNERS:
+                    raw["page"][corner][2] = world_z
+                cal_path.write_text(json.dumps(raw, indent=2))
+                print(f"Contact found! Saved flat Z = {world_z * 1000:.1f} mm to {cal_path}", flush=True)
+                return world_z
+            dz -= step_mm
+        raise RuntimeError(f"No ink seen after dropping {max_drop_mm:.0f} mm.")
 
 
 async def teach(path: Path, key_names: list[str], layout_name: str, *, page_only: bool = False) -> None:

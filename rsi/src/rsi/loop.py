@@ -201,6 +201,12 @@ async def run_round(
     log.write("page.jpg", page)
     ink = ink_ratio(intended, page)
     log.write("ink.json", ink)
+    if corners and ink["ink_ratio"] is not None and ink["ink_ratio"] < 0.08 and hasattr(arm, "pen_longer_mm"):
+        arm.pen_longer_mm -= 2.0
+        console.show(
+            f"Almost no ink detected (ratio {ink['ink_ratio']:.2f}x): lowering pen by 2.0 mm "
+            f"(longer_mm={arm.pen_longer_mm:.1f} mm) for the next round."
+        )
     scoring = asyncio.create_task(score_page(log, models, config, page)) if loop["reference_image"] else None
 
     try:
