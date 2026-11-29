@@ -100,7 +100,7 @@ def key_centres(name: str) -> dict[str, tuple[float, float]]:
     return {key.name: (key.x, key.y) for key in layout(name).values()}
 
 
-def typeable_text(text: str, max_chars: int, allowed: str) -> str:
-    """The text as the arm can type it: lowercase, only the `allowed` characters, single spaces, capped length."""
+def typeable_text(text: str, allowed: str) -> str:
+    """The text as the arm can type it: lowercase, only the `allowed` characters, single spaces."""
     kept = "".join(char for char in text.lower() if char in allowed)
-    return " ".join(kept.split())[:max_chars].strip()
+    return " ".join(kept.split())

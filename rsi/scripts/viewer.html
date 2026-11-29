@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <title>RSI: the arm that prompts itself</title>
 <style>
-  :root { --bg: #0d0f13; --card: #171a21; --line: #2a2f3a; --text: #e9ecf1; --dim: #8b93a3; --hot: #ffb347; --good: #5bd08a; --type: #7cc4ff; }
+  :root { --bg: #0d0f13; --card: #171a21; --line: #2a2f3a; --text: #e9ecf1; --dim: #8b93a3; --hot: #ffb347; --type: #7cc4ff; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
   body.big { font-size: 22px; }
@@ -31,9 +31,6 @@
   figure .empty { background: #20242d; }
   figcaption { color: var(--dim); font-size: 0.78em; margin-top: 3px; }
   .adapt { color: var(--hot); font-size: 0.85em; margin: 0; padding-left: 1.1em; }
-  .guesses { display: flex; flex-wrap: wrap; gap: 8px; min-height: 2.2em; }
-  .guess { font-size: 1.15em; font-weight: 600; padding: 4px 14px; border-radius: 999px; background: #262b36; border: 1px solid var(--line); }
-  .guess.right { background: #153a25; border-color: var(--good); color: var(--good); }
   ul { margin: 0; padding-left: 1.1em; }
   li { margin: 2px 0; }
   .measure { color: var(--dim); font-size: 0.85em; margin-top: 10px; }
@@ -47,9 +44,9 @@
 <div id="waiting">Waiting for a run. Start one with <code>rsi run</code>.</div>
 <script>
   if (new URLSearchParams(location.search).get("big")) document.body.classList.add("big");
-  const DOING = { plan: "planning the strokes", draw: "drawing", photograph: "looking at the page", guess: "strangers are guessing",
-    critique: "Gemini is judging the drawing", type: "the arm is typing", score: "scoring" };
-  const TYPED_BY = { human: "typed by a person", arm: "typed by the arm", paste: "pasted (fallback)",
+  const DOING = { plan: "planning the strokes", draw: "drawing", photograph: "looking at the page",
+    critique: "Gemini is judging the drawing", type: "handing over the next goal", score: "scoring" };
+  const TYPED_BY = { human: "typed by a person", arm: "typed by the arm", paste: "written by the critic",
     "arm, mistyped": "typed by the arm, with a slip", "paste after typing failed": "pasted after typing failed" };
 
   // Build elements with text, never HTML: what the models wrote is shown, not run.
@@ -94,16 +91,6 @@
     pictures.append(picture(data.picture || data.plan, data.picture ? "Gemini's picture" : "the plan"), picture(data.page, "the paper"));
     card.append(pictures);
 
-    if (data.title !== "Plot") {
-      card.append(el("div", "label", "Strangers say it is"));
-      const guesses = el("div", "guesses");
-      for (const guess of data.guesses || []) {
-        const right = data.subject && new RegExp(`\\b${data.subject}s?\\b`).test(guess);
-        guesses.append(el("span", right ? "guess right" : "guess", guess));
-      }
-      card.append(guesses);
-    }
-
     if (data.failures && data.failures.length) {
       card.append(el("div", "label", "Gemini's critique"));
       const list = el("ul");
@@ -124,13 +111,12 @@
 
     if (data.next_prompt) {
       card.append(el("div", "label", "Its next prompt"));
-      // While the arm types, show how far it has got. Once entered, the whole prompt is done.
-      const typingNow = data.doing === "type";
-      let same = 0;  // how much of the prompt the typed line matches so far
-      while (same < typing.length && typing[same] === data.next_prompt[same]) same++;
-      const typed = typingNow ? data.next_prompt.slice(0, same) : data.next_prompt;
-      const shown = isLast && typingNow ? typedLine("", typed, data.next_prompt.slice(typed.length), true) : typedLine("", data.next_prompt, "", false);
-      card.append(shown);
+      card.append(typedLine("", data.next_prompt, "", false));
+      // If the arm types the prompt, it types a cut-down form of it: show that line as it grows.
+      if (isLast && data.doing === "type" && typing) {
+        card.append(el("div", "label", "The arm is typing"));
+        card.append(typedLine("goal> ", typing, "", true));
+      }
     }
 
     const measures = [];

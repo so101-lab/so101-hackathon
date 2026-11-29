@@ -22,14 +22,12 @@ class FakeModels:
         plan = Plan.model_validate({"strokes": [{"points": [{"x": 10, "y": 10}, {"x": 900, "y": 40}]}]})
         return plan, plan.model_dump_json()
 
-    async def guess(self, photo, votes):
-        return [["fox", "cat"], ["cat", "dog"], ["cat"]][:votes] if len(self.goals) > 1 else [["fox"]] * votes
-
-    async def critique(self, goal, intended, photo, guesses, history):
-        self.seen.append((guesses, history))
+    async def critique(self, goal, intended, photo, history):
+        self.seen.append(history)
         if len(self.goals) == self.fail_critique_in_round:
             raise TimeoutError("the critic did not answer")
-        critique = Critique(failures=["blot"], revised_prompt=f"Round {len(self.goals) + 1}: BOLD lines!")
+        failures = [f"blot in round {len(self.goals)}", "ears too small"]
+        critique = Critique(failures=failures, revised_prompt=f"Round {len(self.goals) + 1}:\nBOLD lines!")
         return critique, critique.model_dump_json()
 
     async def score(self, reference, mime, photo):
@@ -53,7 +51,7 @@ class SlowTypingArm(MockArm):
 
 def _config():
     config = load_config()
-    config["loop"] |= {"reference_image": "reference/cat.png", "subject": "cat"}
+    config["loop"] |= {"reference_image": "reference/cat.png"}
     return config
 
 
@@ -83,7 +81,6 @@ def test_three_mock_rounds_feed_typed_goals_and_log_everything(tmp_path):
             "critique.json",
             "score.json",
             "ink.json",
-            "guess.json",
             "strokes_planned.json",
             "timings.json",
             "next_prompt.txt",
@@ -96,10 +93,31 @@ def test_three_mock_rounds_feed_typed_goals_and_log_everything(tmp_path):
     assert (run_dir / "side_by_side.jpg").exists() and (run_dir / "config.toml").exists()
 
 
-def test_paste_fallback_goes_through_the_console(tmp_path):
-    _, models, run_dir = _run(tmp_path, paste=True)
-    assert models.goals[1] == "round 2 bold lines"
+def test_the_critics_prompt_reaches_the_planner_whole_when_it_is_not_typed(tmp_path):
+    results, models, run_dir = _run(tmp_path, paste=True)
+    assert models.goals[1] == "Round 2: BOLD lines!"  # no length cap, no character set; line breaks become spaces
+    assert results[0]["next_prompt"] == "Round 2: BOLD lines!"
     assert (run_dir / "round_2" / "input_mode.txt").read_text() == "paste"
+
+
+def test_a_long_prompt_is_not_cut(tmp_path):
+    config = _config()
+    console, models = Console(), FakeModels()
+    long_prompt = "Cat. " + "Draw a big round head across the middle third of the page. " * 30
+
+    async def long_critique(goal, intended, photo, history):
+        critique = Critique(failures=["blot"], revised_prompt=long_prompt)
+        return critique, critique.model_dump_json()
+
+    models.critique = long_critique
+
+    async def go():
+        console.submit("draw a cat")
+        arm = MockArm(console, config)
+        return await run_loop(arm, console, models, config, tmp_path / "run", rounds=2, paste=True, first_goal=None)
+
+    asyncio.run(go())
+    assert models.goals[1] == long_prompt.strip() and len(models.goals[1]) > 1500
 
 
 def test_the_arm_types_while_the_score_is_still_running(tmp_path):
@@ -145,17 +163,16 @@ def test_resume_keeps_finished_rounds_and_does_not_retype_a_goal_already_receive
     assert [row["likeness"] for row in summary] == [1, 2, 3]
 
 
-def test_the_critic_is_told_the_blind_guesses_and_the_earlier_rounds(tmp_path):
-    results, models, run_dir = _run(tmp_path, paste=False)
-    assert [r["named_subject"] for r in results] == [0, 2, 2]
-    assert results[1]["first_guesses"] == ["fox", "cat", "cat"]
-    guesses, history = models.seen[2]
-    assert guesses == [["fox", "cat"], ["cat", "dog"], ["cat"]]
-    assert history == [
-        'round 1: the goal "draw a cat" was guessed as: fox, fox, fox',
-        'round 2: the goal "round 2 bold lines" was guessed as: fox, cat, cat',
+def test_the_critic_is_told_the_earlier_rounds_goals_and_failures(tmp_path):
+    _, models, run_dir = _run(tmp_path, paste=True)
+    assert models.seen[0] == []
+    assert models.seen[2] == [
+        'round 1: the goal was "draw a cat". What was wrong with its drawing: blot in round 1; ears too small',
+        'round 2: the goal was "Round 2: BOLD lines!". What was wrong with its drawing: blot in round 2; ears too small',
     ]
-    assert json.loads((run_dir / "round_1" / "guess.json").read_text())["named_subject"] == 0
+    assert not (run_dir / "round_1" / "guess.json").exists()
+    summary = json.loads((run_dir / "summary.json").read_text())
+    assert summary[0]["failures"] == ["blot in round 1", "ears too small"] and "first_guesses" not in summary[0]
 
 
 def test_without_a_reference_picture_there_is_no_score_call(tmp_path):
@@ -170,5 +187,4 @@ def test_without_a_reference_picture_there_is_no_score_call(tmp_path):
 
     results = asyncio.run(go())
     assert models.events == [] and results[0]["likeness"] is None
-    assert results[0]["named_subject"] is None  # no subject set: the guesses are shown, not counted
     assert (tmp_path / "run" / "side_by_side.jpg").exists()

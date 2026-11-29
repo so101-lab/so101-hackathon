@@ -2,9 +2,11 @@
 
 Team 1's entry for the Hebbian x Gemini Robotics and Physical AI Hackathon, Sun 29 Nov 2026: **RSI, the arm that prompts itself.**
 
-An SO-101 draws a picture. Fresh viewers guess what it shows, Gemini turns the wrong guesses into art direction, and the arm types that direction on the same keyboard a person used to start it. Then it draws again.
+An SO-101 draws a picture. Gemini compares the page with the plan, says what makes it hard to recognise, and writes art direction for the next attempt. Then the arm draws again.
 
 Read `docs/brief.md` first: the idea, the plan for the day, what is settled and what is open.
+
+**Changed on 29 Nov:** the loop no longer asks blind guessers what the page shows, and the critic's prompt has no length limit, because the arm no longer types it. `rsi screen`, `rsi guess`, `--subject` and `loop.max_prompt_chars` are gone. The dated sections below and `docs/brief.md` describe the plan as it stood; `rsi/README.md` describes the loop as it is.
 
 ## Start here (10 minutes, no arm)
 
@@ -15,7 +17,7 @@ git clone https://github.com/so101-lab/so101-hackathon && cd so101-hackathon/rsi
 uv sync
 cp .env.example .env         # add GEMINI_API_KEY, or the stand-in provider's two lines
 uv run pytest                # the tests; no key needed
-uv run rsi run --subject cat # the loop on a mock arm: type a goal such as "draw a cat" and press Enter
+uv run rsi run               # the loop on a mock arm: type a goal such as "draw a cat" and press Enter
 uv run rsi view              # in a second terminal, then open http://127.0.0.1:8778
 ```
 

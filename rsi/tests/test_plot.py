@@ -31,27 +31,3 @@ def test_plot_draws_a_file_with_no_model_and_logs_it_like_a_round(tmp_path):
     arm = MockArm(console, config)
     asyncio.run(plot(strokes, arm, console, config, tmp_path / "as_is", clean_up=False))
     assert len(arm.drawn) == 3
-
-
-def test_guess_asks_the_guessers_about_pictures_and_counts_the_subject(tmp_path, monkeypatch, capsys):
-    import argparse
-
-    from rsi import cli, models
-    from rsi.strokes import render
-
-    class FakeModels:
-        def __init__(self, config, provider):
-            self.asked = 0
-
-        async def guess(self, photo_jpeg, votes):
-            self.asked += 1
-            return [["cat", "fox"], ["bear"], ["cat"]][:votes]
-
-    monkeypatch.setattr(models, "Models", FakeModels)
-    picture = tmp_path / "page.jpg"
-    picture.write_bytes(render([[(10, 10), (60, 60)]], 140, 90, 2))
-    out = tmp_path / "guesses.json"
-    args = argparse.Namespace(images=[str(picture)], subject="Cat", votes=3, repeats=2, provider="openai", out=str(out))
-    asyncio.run(cli.guess_pages(args))
-    assert "4 of 6 first guesses name the cat." in capsys.readouterr().out
-    assert [entry["first_guesses"] for entry in json.loads(out.read_text())] == [["cat", "bear", "cat"]] * 2

@@ -8,13 +8,11 @@ attempts = 3                   # a call that times out, fails or returns a reply
 planner = "gemini-4-neon"
 illustrator = "gemini-nano-banana-2.1"   # the picture planner's model. The name is from Google's image docs
                                # (27 Nov); check at the briefing whether a Gemini 4 picture model is offered
-guesser = "gemini-4-neon"      # fast & accurate: runs before the critique, and several times
 critic = "gemini-4-carbon"
 scorer = "gemini-4-carbon"
 
 [models.openai]                # Neuralwatt, used for the sim runs without a Gemini key
 planner = "deepseek-v4.1-flash"
-guesser = "deepseek-v4.1-flash"
 critic = "deepseek-v4.1-flash"
 scorer = "deepseek-v4.1-flash"
 
@@ -22,12 +20,9 @@ scorer = "deepseek-v4.1-flash"
 rounds = 3
 planner = "strokes"            # "strokes": the planner model writes stroke coordinates.
                                # "picture": a picture model draws line art and code traces it (picture.py)
-max_prompt_chars = 60          # room for art direction. ~2.5 s per key in the sim: 60 keys ≈ 150 s (was 40)
 max_strokes = 20               # room for detail. 7-9 s per stroke in the first sim runs: 20 strokes ≈ 3 min (was 10)
 max_points_per_stroke = 60
 critic_prompt = "critique"     # prompts/critique.md directs the drawing; "critique_arm_limits" is the earlier critic
-subject = ""                   # what the round 1 goal asks for, e.g. "cat": counts the guesses that name it
-guess_votes = 3                # fresh viewers who each guess what the page shows, with no context
 reference_image = ""           # e.g. "reference/cat.png": also score each page against this picture
 runs_dir = "runs"
 new_sheet_pause = false
@@ -95,13 +90,14 @@ seed = 0
 
 [typing]
 layout = "ansi-75"             # Logitech MX Mechanical Mini (84 keys). Others in keyboard.py: ansi-60, ansi-tkl, ansi-full
-typeable = "abcdefghijklmnopqrstuvwxyz0123456789 ,."   # what the critic may use. Every one, and Enter and
-                               # Backspace, must be in reach: fewer characters need less of the keyboard in reach
+typeable = "abcdefghijklmnopqrstuvwxyz0123456789 ,."   # what the arm can type: a typed goal is cut down to these.
+                               # Every one, and Enter and Backspace, must be in reach
 hover_mm = 5
 press_mm = 4                   # below the keytop, as taught
 taught_keys = ["1", "0", "z", "/"]
 check_keys = true              # after each press, check the console got that key; retry or backspace if not
-paste_instead_of_type = false  # the stage fallback; `rsi run --paste` sets it too. Also used when typing fails
+paste_instead_of_type = true   # the critic's prompt goes straight to the console, at any length. false: the arm
+                               # types it on the keyboard, about 2.5 s a key in the sim, so a long prompt takes long
 
 # The keyboard in the MuJoCo scene (scripts/sim_with_keyboard.py). It sits where calibration/sim.json's
 # taught keys say, with the layout above. A key registers only when something pushes it past its actuation point.

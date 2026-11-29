@@ -37,7 +37,7 @@ def _picture(run_dir: Path, path: Path) -> str | None:
 
 def _stage(run_dir: Path, directory: Path) -> dict:
     """One round's folder, or a plot's, as the page shows it. Missing files are simply not there yet."""
-    guesses, critique, ink = (_json(directory / name) or {} for name in ("guess.json", "critique.json", "ink.json"))
+    critique, ink = (_json(directory / name) or {} for name in ("critique.json", "ink.json"))
     score = _json(directory / "score.json") or {}
     timings = _json(directory / "timings.json") or {}
     adapt = _json(directory / "adapt.json") or {}
@@ -49,9 +49,6 @@ def _stage(run_dir: Path, directory: Path) -> dict:
         "plan": _picture(run_dir, directory / "plan.jpg"),
         "page": _picture(run_dir, directory / "page.jpg"),
         "picture": _picture(run_dir, directory / "picture.png"),
-        "guesses": guesses.get("first_guesses"),
-        "named_subject": guesses.get("named_subject"),
-        "subject": guesses.get("subject"),
         "failures": critique.get("failures"),
         "adapt_notes": adapt.get("notes") or [],
         "warp_updated": bool(warp.get("updated")),

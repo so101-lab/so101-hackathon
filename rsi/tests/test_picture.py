@@ -114,30 +114,3 @@ def test_the_picture_command_traces_a_file_with_no_model(tmp_path, capsys):
     asyncio.run(cli.picture_to_strokes(args))
     assert len(load_strokes(out)) == 1 and (tmp_path / "box.jpg").exists()
     assert "1 strokes kept of 1 paths" in capsys.readouterr().out
-
-
-def test_screen_reports_which_subjects_are_named_and_what_the_rest_are_taken_for(tmp_path, monkeypatch, capsys):
-    from rsi import models
-    from rsi.models import Plan
-
-    class ScreenModels:
-        def __init__(self, config, provider):
-            self.goal = ""
-
-        async def plan(self, goal):
-            self.goal = goal
-            plan = Plan.model_validate({"strokes": [{"points": [{"x": 10, "y": 10}, {"x": 90, "y": 60}]}]})
-            return plan, plan.model_dump_json()
-
-        async def guess(self, photo, votes):
-            return ([["zebra"], ["horse"], ["horse", "zebra"]] if "zebra" in self.goal else [["cat"]] * 3)[:votes]
-
-    monkeypatch.setattr(models, "Models", ScreenModels)
-    monkeypatch.setattr(cli, "_run_dir", lambda config, name: tmp_path / "screen")
-    args = argparse.Namespace(subjects=["zebra", "cat"], votes=3, repeats=2, planner=None, pen=None, provider="openai")
-    asyncio.run(cli.screen_subjects(args))
-    out = capsys.readouterr().out
-    assert "zebra          named 2 of 6; taken for: horse x4" in out and "cat            named 6 of 6" in out
-    results = json.loads((tmp_path / "screen" / "screen.json").read_text())
-    assert [r["subject"] for r in results] == ["zebra", "cat"]  # the least named first
-    assert (tmp_path / "screen" / "sheet.jpg").exists() and (tmp_path / "screen" / "zebra_2" / "page.jpg").exists()

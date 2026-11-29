@@ -1,24 +1,23 @@
 # RSI: the arm that prompts itself
 
-An SO-101 that can't draw well gets better on its own. It draws. Gemini critiques the drawing and rewrites the prompt. Then the arm types that prompt on the same keyboard a human used to start it.
+An SO-101 that can't draw well gets better on its own. It draws. Gemini critiques the drawing and rewrites the prompt. That prompt is the next round's goal.
 
 Models do the judging. Plain code does everything else.
 
 Each round:
 
-1. **Goal.** A human types the round 1 goal into the console. The arm types the goal for every later round.
-2. **Plan.** `gemini-4-hydrogen` turns the goal into pen strokes in millimetres. It sees only the typed goal. With `--planner picture`, a picture model draws line art and code traces it.
+1. **Goal.** A human types the round 1 goal into the console. The critic's prompt is the goal for every later round.
+2. **Plan.** `gemini-4-hydrogen` turns the goal into pen strokes in millimetres. It sees only the goal. With `--planner picture`, a picture model draws line art and code traces it.
 3. **Tidy** (code). Strokes whose ends touch are joined, and the strokes are ordered to shorten travel in the air (`tidy.py`).
 4. **Draw**, then **photograph** (code). The camera frame is cropped to the drawing area.
-5. **Guess.** Three fresh `gemini-4-hydrogen` calls see only the page and say what it shows. Nothing tells them the goal.
-6. **Critique.** `gemini-4-carbon` sees the goal, the plan, the page, those guesses, and the earlier rounds' goals and guesses. It lists what makes the drawing crude or hard to recognise, and writes the next prompt as art direction.
-7. **Type** (code). The arm types the new prompt into the console, checking every key. That prompt becomes the next round's goal.
+5. **Critique.** `gemini-4-carbon` sees the goal, the plan, the page, and the earlier rounds' goals and failures. It lists what makes the drawing crude or hard to recognise, and writes the next prompt as art direction: part by part, with sizes and places, at whatever length that takes.
+6. **Hand over** (code). The new prompt goes to the console whole, and becomes the next round's goal.
 
 What to watch from round to round:
 
-- **The guesses.** "bear, fox, dog" becoming "cat, cat, cat" needs no explaining. `--subject cat` also counts how many name it.
+- **The pages side by side** (`side_by_side.jpg`), and the failures the critic lists each round (`summary.json`, and the viewer).
 - **`ink_ratio`** (code): the ink on the page as a multiple of the ink the plan asked for. Blots and wobble raise it, and gaps lower it.
-- **A reference score**, only with `--reference reference/cat.png`: a separate call scores likeness and line quality against that picture. It runs in the background while the arm types.
+- **A reference score**, only with `--reference reference/cat.png`: a separate call scores likeness and line quality against that picture. It runs in the background while the next goal is handed over.
 
 No Gemini model has run any of these prompts yet, and nothing has run on a real arm. Only fake and stand-in models have, in the tests and the sim. Each section below says what was checked.
 
@@ -28,10 +27,8 @@ Run them from `rsi/` as `uv run rsi <command>`. Every command takes `--help`.
 
 | Command | What it does | Needs |
 |---|---|---|
-| `run` | The loop: plan, draw, guess, critique, type the next goal | a model key; `--backend mock` needs no arm |
+| `run` | The loop: plan, draw, critique, hand over the next goal | a model key; `--backend mock` needs no arm |
 | `view` | The viewer screen: follows the newest run in a browser | nothing |
-| `screen` | Round 1 only, for a list of subjects: which leave room to improve? | a model key |
-| `guess` | What the blind guessers say about any pictures | a model key |
 | `plot` | Draw a strokes file or the test card, with no model | nothing on the mock arm |
 | `pen` | Show the pen in use, or measure one from a plotted test card | nothing |
 | `picture` | Trace a picture, from the picture model or a file, into strokes | a model key, or a file |
@@ -40,42 +37,6 @@ Run them from `rsi/` as `uv run rsi <command>`. Every command takes `--help`.
 | `teach`, `corners` | Teach the page and keys; mark the camera crop | the real arm |
 
 `scripts/air_trace.html` is the page for drawing in the air.
-
-## Pick a subject with room to improve
-
-The loop shows improvement only when round 1 can be guessed wrong and a later round right. "draw a cat" may be named at once, which leaves nothing to show. Three things make a subject leave room:
-
-- **It has look-alikes.** Viewers who miss it name the same neighbour (a zebra taken for a horse), so the critic has something exact to say.
-- **A few features tell it apart,** and they can be drawn at the pen's size and said in a short typed prompt: stripes, a mane, a fin, a siren.
-- **The planner leaves them out when given only the name.** Only a model run shows this.
-
-```sh
-uv run rsi screen                          # the candidates in reference/subjects.txt
-uv run rsi screen zebra merlion --votes 5 --repeats 3
-```
-
-`screen` plans each subject once, renders the mock's page, and asks the guessers. It prints how many named it and what the rest took it for, least named first, and saves the pages. Look for subjects named by few and taken for the same thing each time. A subject named by none, with guesses all over the place, may be too hard for three rounds. Real ink is harder to read than the mock's page, and a fat pen harder still, so a subject that is borderline here leaves more room on paper.
-
-More guessers give a steadier count: `loop.guess_votes = 5` shows "1 of 5, 3 of 5, 5 of 5" where three guessers can only show thirds.
-
-Where to start, by reasoning alone:
-
-| Subject | Likely taken for | What tells it apart |
-|---|---|---|
-| fox | dog, cat | pointed snout, bushy tail |
-| shark | dolphin, fish | tall back fin, gill slits, teeth |
-| zebra | horse | stripes |
-| lion, tiger | cat | mane; stripes |
-| ambulance | van | cross, roof light |
-| merlion | lion, fish, mermaid | lion head on a fish tail, water from the mouth |
-| durian, otter | pineapple or a spiky ball; dog or seal | thorns and a stem; whiskers and a thick tail |
-
-- **Likely to leave no room:** cat and house, which viewers may name at once. They are in the list as the baseline.
-- **Likely to stay wrong:** anything told apart by colour or fill, such as an orange, or a panda's black patches. Line art cannot show it, and filling an area costs many strokes.
-- **Stroke cost:** a telling feature made of many strokes, such as a zebra's stripes, takes 7 to 19 s per stroke on the sim, and a fat pen needs the stripes well apart (`rsi pen` prints the spacing).
-- **For the pitch:** choosing a subject because round 1 misses it is fair when round 1 is given only the subject's name and nothing holds the planner back. Say that this is how the subject was chosen.
-
-Not run with a model yet: the candidate list and this table are reasoned, not measured.
 
 ## Setup (macOS Apple Silicon or Linux, Python 3.12)
 
@@ -90,26 +51,24 @@ uv run pytest
 ## Run
 
 ```sh
-uv run rsi run                              # mock arm: renders strokes, types into the console
-uv run rsi run --backend rua-sim            # MuJoCo SO-101 and keyboard; start them first with ../scripts/up.sh
-uv run rsi run --subject cat                # count how many of the blind guesses name the subject
+uv run rsi run                              # mock arm: renders strokes
+uv run rsi run --backend rua-sim            # MuJoCo SO-101; start it first with ../scripts/up.sh
 uv run rsi run --backend real               # the real arm, after teaching (below)
-uv run rsi run --backend real --paste       # fallback: paste each prompt instead of typing it
-uv run rsi run --backend real --rounds 1 --type-first runs/<run>/round_3/next_prompt.txt   # stage version
+uv run rsi run --backend real --rounds 1 --type-first runs/<run>/round_3/next_prompt.txt   # start from an earlier prompt
 uv run rsi run --backend real --resume runs/<run>   # carry on a run that stopped part-way
 ```
 
-- **Resume:** rounds that reached their critique are kept. The first round that did not is redone on a fresh sheet, and its files move to `interrupted_round_N_1/`. A goal the console had already received is not typed again.
+- **Resume:** rounds that reached their critique are kept. The first round that did not is redone on a fresh sheet, and its files move to `interrupted_round_N_1/`. A goal the console had already received is not entered again.
 - **Model calls** time out after `models.timeout_seconds` and are made up to `models.attempts` times.
 
 - **Round 1 goal:** type it into the terminal and press Enter.
 - **No Gemini key:** `--provider openai` uses any OpenAI-compatible endpoint from `OPENAI_BASE_URL` and `OPENAI_API_KEY` (Neuralwatt in our runs), with the model names in `[models.openai]`.
 - **Fake marker faults:** the mock and sim backends can't photograph ink, so their page "photo" is a render with faults added (`[fake_marker]` in `config.toml`). The pen blots wherever it stops, at stroke ends and corner stops. Strokes under 8 mm come out as dots, and lines wobble. Fewer, longer, smoother strokes therefore draw cleaner, which gives the critique something real to find. The faults are a model of a felt-tip, not a measurement of one.
-- **Focus:** on the real backend, the terminal must have keyboard focus while the arm types.
-- **Typeable text:** a single stylus nub can't hold Shift. So the critic may use only `typing.typeable` (lowercase letters, digits, space, comma and full stop by default), and the rewritten prompt is cut down to that set in code. A shorter set needs less of the keyboard in reach.
+- **The next goal:** the critic's prompt goes straight to the console, with no length limit and no character set. Line breaks become spaces, because the console takes a goal as one line.
+- **Typing it instead:** `typing.paste_instead_of_type = false` makes the arm type each next goal on the keyboard. A single stylus nub can't hold Shift, so the typed goal is cut down to `typing.typeable` (lowercase letters, digits, space, comma and full stop by default). It takes about 2.5 s a key in the sim, so a long prompt takes long. On the real backend, the terminal must have keyboard focus while the arm types. The three points below apply only then.
 - **Checked typing:** after each press, the loop checks what the console received (`typing.check_keys`). A key that did not register is pressed again, and a wrong or doubled character is taken back with Backspace. If nothing arrives after four presses, or the line is still wrong after about three presses per character, the goal is pasted and the log says `paste after typing failed`. For this, the console reads the terminal one key at a time and echoes the keys itself.
 - **Key repeat:** in the sim, each press holds the key down for about 0.65 s. Turn key repeat off on the machine the keyboard is plugged into, or a held key will type twice.
-- **Subjects other than a cat:** type any goal. No reference picture is needed. Pass `--subject house` to count the guesses.
+- **Subjects other than a cat:** type any goal. No reference picture is needed.
 - **The RUA SDK version** in `pyproject.toml` (0.1.5) must match the station's version.
 - **The real station:** start `rua serve` with the arm's profile and the overhead camera (`--camera overhead=<device>`). See RUA's `docs/hardware.md`. On connect, the RUA backend previews every drawing-area corner and every key, and stops before moving if any is out of reach.
 
@@ -182,7 +141,7 @@ uv run rsi view            # then open http://127.0.0.1:8778 ; add ?big=1 to enl
 uv run rsi view --run runs/<run>     # show one run; the default follows the newest
 ```
 
-A page for the screen beside the arm and for the video. Each round is a card: the goal and who typed it, the plan and the paper, what the strangers guessed (green when a guess names `--subject`), Gemini's critique, and the next prompt filling in key by key while the arm types it. `rsi plot` runs show as one card.
+A page for the screen beside the arm and for the video. Each round is a card: the goal and where it came from, the plan and the paper, Gemini's critique, and the next prompt. If the arm types the prompt, the typed line shows under it as it grows. `rsi plot` runs show as one card.
 
 It is read-only: it reads the run's log folder about once a second and serves on this machine only. For it, each round writes `phase.txt` (what it is doing now) and the run writes `typing.txt` (the line as typed so far).
 
@@ -219,7 +178,7 @@ Checked on the mock arm and on clean renders at 0.8 to 5 mm. Not checked on a ph
 
 ## Draw without a model, and test pictures
 
-Three commands need no round of the loop. None of them has run on the real arm or with a Gemini model yet.
+Two commands need no round of the loop. Neither has run on the real arm or with a Gemini model yet.
 
 **`rsi plot`: the arm as a pen plotter.** It draws a strokes file through the same clean-up, camera crop and ink measure as a round, and logs to `runs/<timestamp>-plot-<name>/`.
 
@@ -245,27 +204,19 @@ uv run rsi quickdraw cat --skip 5000 --recognised 12 --unrecognised 0    # a dif
 - Only doodles with at most `loop.max_strokes` strokes are taken (`--max-strokes`). The download stops once it has enough, after about 1 MB.
 - Credit the dataset wherever these drawings are shown: `index.json` holds the line to use.
 
-**`rsi guess`: what do the guessers say?** It shows pictures to the blind guessers with no arm. Use it on the doodle pages, and on photos of ink.
-
-```sh
-uv run rsi guess reference/quickdraw/cat/*.jpg --subject cat --repeats 3
-```
-
-It prints each picture's first guesses, and with `--subject` how many name it. Two things to read from it: whether recognised doodles get named more often than unrecognised ones, and how much the guesses for one picture change between repeats.
-
 ## The picture planner
 
 The first planner has a model write stroke coordinates. The second has a picture model draw line art, and plain code traces it: find the ink, thin every line to one pixel, walk the thinned lines into paths, simplify them, and keep the longest `loop.max_strokes`.
 
 ```sh
-uv run rsi run --planner picture --subject cat        # the loop, with the picture model as the planner
+uv run rsi run --planner picture                      # the loop, with the picture model as the planner
 uv run rsi picture "a cat"                            # one picture and its strokes, with no loop
 uv run rsi picture --from my-drawing.png              # trace any picture file; no model
 uv run rsi plot a-cat_strokes.json --backend real
 ```
 
-- **In the loop** the typed goal is the picture model's prompt (`prompts/picture.md`). Each round logs `picture.png` and `trace.json` (paths found, strokes kept, millimetres of line left out), and the viewer shows the picture beside the paper.
-- **The model** is `models.gemini.illustrator`. Its name is from Google's image docs and is not a Gemini 4 name: check at the briefing what is offered. The guesses and the critique stay on Gemini 4. The stand-in provider has no picture model.
+- **In the loop** the goal is the picture model's prompt (`prompts/picture.md`). Each round logs `picture.png` and `trace.json` (paths found, strokes kept, millimetres of line left out), and the viewer shows the picture beside the paper.
+- **The model** is `models.gemini.illustrator`. Its name is from Google's image docs and is not a Gemini 4 name: check at the briefing what is offered. The critique stays on Gemini 4. The stand-in provider has no picture model.
 - **Dots** (eyes, full stops) are kept as 1.5 mm strokes. Side branches shorter than 2 mm, which thinning leaves on thick lines, are dropped.
 - **Strokes cost time:** 7 to 19 s each on the sim. A busy picture is cut to its longest strokes, and `trace.json` says how much was left out.
 
@@ -311,12 +262,12 @@ Each `round_N/` folder holds:
 
 | File | What it holds |
 |---|---|
-| `goal.txt`, `input_mode.txt` | The goal as the console received it, and who entered it (`human`, `arm` or `paste`) |
+| `goal.txt`, `input_mode.txt` | The goal as the console received it, and how it got there: `human`, `paste` (the critic's prompt, handed over) or `arm` (typed) |
 | `plan_raw.json`, `strokes.json`, `plan.jpg` | The planner's output, the clipped strokes, and a render of the strokes |
 | `strokes_planned.json`, `strokes.json` | The strokes as planned, and as drawn after the tidy step |
 | `page.jpg`, `camera.jpg` | The page as the models see it, and the raw camera frame when the page was cropped from one |
-| `ink.json`, `guess.json` | The ink on the page against the plan's; the blind guesses and how many name the subject |
-| `critique.json`, `next_prompt.txt`, `score.json` | The raw critique, the prompt the arm types next, and the reference score if there is one |
+| `ink.json` | The ink on the page against the plan's |
+| `critique.json`, `next_prompt.txt`, `score.json` | The raw critique, the next round's goal, and the reference score if there is one |
 | `timings.json` | Wall-clock start and end of each phase, for lining up with the phone footage |
 | `arm.json` | Real arm only: pen jams, station freezes, abandoned strokes, the pen height, and each joint's learned resting error |
 
@@ -325,7 +276,7 @@ Each `round_N/` folder holds:
 | Path | What it does |
 |---|---|
 | `config.toml` | Model names, loop limits, drawing area, typing depths and backends |
-| `prompts/` | The plan, guess, critique and score prompts. `critique_arm_limits.md` is the earlier critic (`loop.critic_prompt`) |
+| `prompts/` | The plan, critique and score prompts. `critique_arm_limits.md` is the earlier critic (`loop.critic_prompt`) |
 | `src/rsi/tidy.py` | Plotter-style clean-up of the planned strokes |
 | `src/rsi/picture.py` | The picture planner: a picture traced into strokes in plain code |
 | `src/rsi/view.py`, `scripts/viewer.html` | The viewer screen: a run as it happens, read from its log folder |

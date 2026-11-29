@@ -64,10 +64,10 @@ def test_key_positions_rejects_collinear_keys():
         key_positions(taught, KEY_CENTRES_U)
 
 
-def test_typeable_text_keeps_only_unshifted_keys_and_caps_length():
-    assert typeable_text("Cat, 6 BOLD strokes!  No pauses?", 60, ALLOWED) == "cat, 6 bold strokes no pauses"
-    assert typeable_text("draw a large friendly cat", 12, ALLOWED) == "draw a large"
-    assert typeable_text("cat; 1cm-min", 60, "abcdefghijklmnopqrstuvwxyz ") == "cat cmmin"
+def test_typeable_text_keeps_only_unshifted_keys_at_any_length():
+    assert typeable_text("Cat, 6 BOLD strokes!  No pauses?", ALLOWED) == "cat, 6 bold strokes no pauses"
+    assert typeable_text("draw a large friendly cat " * 20, ALLOWED) == ("draw a large friendly cat " * 20).strip()
+    assert typeable_text("cat; 1cm-min", "abcdefghijklmnopqrstuvwxyz ") == "cat cmmin"
 
 
 def test_layouts_share_the_letter_block_and_have_their_key_counts():

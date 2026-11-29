@@ -11,7 +11,6 @@ from dotenv import load_dotenv
 from rsi.arm import MockArm
 from rsi.config import ROOT, load_config
 from rsi.console import Console
-from rsi.keyboard import typeable_text
 from rsi.loop import run_loop
 from rsi.page import CORNER_ORDER, load_corners
 from rsi.pen import MEASURED, apply_pen, describe, measure, report
@@ -89,8 +88,6 @@ async def mark_corners(args: argparse.Namespace) -> None:
 
 async def run(args: argparse.Namespace) -> None:
     config = backend_config(args.backend, args.pen, args.camera)
-    if args.subject is not None:
-        config["loop"]["subject"] = args.subject.lower()
     if args.reference is not None:
         config["loop"]["reference_image"] = args.reference
     if args.planner is not None:
@@ -106,11 +103,7 @@ async def run(args: argparse.Namespace) -> None:
     models = Models(model_config, args.provider or config["models"]["provider"])
     console = Console()
     console.listen_to_stdin()
-    first_goal = None
-    if args.type_first:
-        first_goal = typeable_text(
-            Path(args.type_first).read_text(), config["loop"]["max_prompt_chars"], config["typing"]["typeable"]
-        )
+    first_goal = " ".join(Path(args.type_first).read_text().split()) if args.type_first else None
     paste = args.paste or config["typing"]["paste_instead_of_type"]
     run_dir = Path(args.resume).resolve() if args.resume else _run_dir(config, args.name)
     async with open_arm(args.backend, config, console, require_keys=not paste or bool(first_goal)) as arm:
@@ -161,7 +154,7 @@ async def plot_file(args: argparse.Namespace) -> None:
 
 
 def fetch_quickdraw(args: argparse.Namespace) -> None:
-    """Download Quick, Draw! doodles as strokes files for `rsi plot` and pages for `rsi guess`."""
+    """Download Quick, Draw! doodles as strokes files for `rsi plot`, each with a picture of its page."""
     from rsi.quickdraw import ATTRIBUTION, fetch
 
     config = load_config()
@@ -182,56 +175,6 @@ def fetch_quickdraw(args: argparse.Namespace) -> None:
         folder = ROOT / args.out / category.replace(" ", "_")
         print(f"{category}: {recognised} recognised and {len(index) - recognised} unrecognised doodles in {folder}")
     print(f"Credit: {ATTRIBUTION}")
-
-
-async def screen_subjects(args: argparse.Namespace) -> None:
-    """Which subjects leave the loop room to improve? Round 1 only, with no arm: plan, render, guess.
-
-    A subject every viewer names at once has nowhere to go. One that viewers take for the same look-alike
-    gives the critic something to say. The page is the mock's render, so real ink will be harder to read.
-    """
-    from collections import Counter
-
-    from rsi.arm import render_page
-    from rsi.loop import RoundLog, names_subject, planned_strokes, tally
-    from rsi.models import Models
-    from rsi.quickdraw import contact_sheet
-    from rsi.tidy import tidy
-
-    config = load_config()
-    print(describe(apply_pen(config, ROOT, args.pen)))
-    if args.planner is not None:
-        config["loop"]["planner"] = args.planner
-    subjects = args.subjects or [
-        line.strip()
-        for line in (ROOT / "reference" / "subjects.txt").read_text().splitlines()
-        if line.strip() and not line.startswith("#")
-    ]
-    models = Models(config, args.provider or config["models"]["provider"])
-    votes = args.votes or config["loop"]["guess_votes"]
-    run_dir = _run_dir(config, "screen")
-    results, pages = [], []
-    for subject in subjects:
-        named, wrong = 0, Counter()
-        for repeat in range(1, args.repeats + 1):
-            log = RoundLog(run_dir / f"{subject.replace(' ', '_')}_{repeat}")
-            strokes = await planned_strokes(f"draw a {subject}", models, config, log)
-            strokes = tidy(strokes, config["tidy"], config["drawing"]["corner_split_degrees"])
-            page = render_page(strokes, config, with_faults=True)
-            log.write("page.jpg", page)
-            guesses = tally(await models.guess(page, votes), subject.lower())
-            log.write("guess.json", guesses)
-            named += guesses["named_subject"]
-            wrong.update(g for g in guesses["first_guesses"] if not names_subject(g, subject.lower()))
-            if repeat == 1:
-                pages.append((page, f"{subject}: {', '.join(guesses['first_guesses'])}"[:48]))
-        asked = votes * args.repeats
-        results.append({"subject": subject, "named": named, "asked": asked, "taken_for": wrong.most_common(3)})
-        taken = ", ".join(f"{guess} x{count}" for guess, count in wrong.most_common(3)) or "nothing else"
-        print(f"{subject:14} named {named} of {asked}; taken for: {taken}", flush=True)
-    (run_dir / "screen.json").write_text(json.dumps(sorted(results, key=lambda r: r["named"] / r["asked"]), indent=2))
-    (run_dir / "sheet.jpg").write_bytes(contact_sheet(pages))
-    print(f"Pages and guesses: {run_dir}. Look for subjects named by few, and taken for the same thing each time.")
 
 
 async def picture_to_strokes(args: argparse.Namespace) -> None:
@@ -342,35 +285,6 @@ def show_or_measure_pen(args: argparse.Namespace) -> None:
     print(describe(apply_pen(config, ROOT, name)))
     if name not in config["pens"]:
         print(f'"{name}" is not listed in config.toml, so it draws with press_mm 0. Use it with --pen {name}.')
-
-
-async def guess_pages(args: argparse.Namespace) -> None:
-    """Show pictures to the blind guessers, with no arm: what do they say, and do they say it every time?"""
-    from PIL import Image
-
-    from rsi.loop import tally
-    from rsi.models import Models
-
-    config = load_config()
-    models = Models(config, args.provider or config["models"]["provider"])
-    votes = args.votes or config["loop"]["guess_votes"]
-    subject = (args.subject or "").lower()
-    results = []
-    for image in args.images:
-        buffer = io.BytesIO()
-        Image.open(image).convert("RGB").save(buffer, "JPEG", quality=90)
-        for repeat in range(1, args.repeats + 1):
-            guesses = tally(await models.guess(buffer.getvalue(), votes), subject)
-            named = (
-                "" if guesses["named_subject"] is None else f"  [{guesses['named_subject']} of {votes} say {subject}]"
-            )
-            print(f"{Path(image).name}  #{repeat}: {', '.join(guesses['first_guesses'])}{named}", flush=True)
-            results.append({"image": str(image), "repeat": repeat} | guesses)
-    if args.out:
-        Path(args.out).write_text(json.dumps(results, indent=2))
-    if subject and results:
-        total = sum(result["named_subject"] for result in results)
-        print(f"{total} of {votes * len(results)} first guesses name the {subject}.")
 
 
 async def find_pen_contact(args: argparse.Namespace) -> None:
@@ -498,20 +412,21 @@ def main() -> None:
     load_dotenv(ROOT / ".env")
     parser = argparse.ArgumentParser(prog="rsi")
     commands = parser.add_subparsers(dest="command", required=True)
-    run_parser = commands.add_parser("run", help="Run the draw → critique → type loop")
+    run_parser = commands.add_parser("run", help="Run the draw → critique → redraw loop")
     run_parser.add_argument("--backend", choices=BACKENDS, default="mock")
     run_parser.add_argument("--rounds", type=int, help="Default: loop.rounds in config.toml")
     run_parser.add_argument("--provider", choices=["gemini", "openai"], help="Default: models.provider in config.toml")
     run_parser.add_argument("--name", help="Suffix for the run's log folder, e.g. a condition label")
-    run_parser.add_argument(
-        "--subject", help='What the round 1 goal asks for, e.g. "cat": counts the guesses naming it'
-    )
     run_parser.add_argument("--reference", metavar="IMAGE", help="Also score each page against this picture")
     run_parser.add_argument("--pen", help="The pen in the gripper. Default: pen.name in config.toml")
     run_parser.add_argument(
         "--planner", choices=["strokes", "picture"], help="picture: a picture model draws, code traces it"
     )
-    run_parser.add_argument("--paste", action="store_true", help="Paste each next goal instead of typing it")
+    run_parser.add_argument(
+        "--paste",
+        action="store_true",
+        help="Hand each next goal straight to the console. The default: see typing.paste_instead_of_type",
+    )
     run_parser.add_argument(
         "--panels",
         action="store_true",
@@ -519,7 +434,7 @@ def main() -> None:
     )
     run_parser.add_argument("--camera", help="Override the backend's RUA camera name (pass '' to skip camera)")
     run_parser.add_argument(
-        "--type-first", metavar="FILE", help="The arm types this file's text as round 1's goal (stage version)"
+        "--type-first", metavar="FILE", help="This file's text is round 1's goal, with no person typing it"
     )
     run_parser.add_argument(
         "--resume", metavar="RUN_DIR", help="Carry on a run that stopped: keeps its finished rounds, redoes the rest"
@@ -584,13 +499,6 @@ def main() -> None:
     pen_parser = commands.add_parser("pen", help="Show the pen in use, or measure one from a plotted test card")
     pen_parser.add_argument("--pen", help="Default: pen.name in config.toml")
     pen_parser.add_argument("--measure", metavar="RUN", help="A `rsi plot --test-card` run folder, or its page.jpg")
-    screen_parser = commands.add_parser("screen", help="Round 1 only, no arm: which subjects leave room to improve?")
-    screen_parser.add_argument("subjects", nargs="*", help="Default: the list in reference/subjects.txt")
-    screen_parser.add_argument("--votes", type=int, help="Guessers per page. Default: loop.guess_votes")
-    screen_parser.add_argument("--repeats", type=int, default=1, help="Plan each subject this many times")
-    screen_parser.add_argument("--planner", choices=["strokes", "picture"])
-    screen_parser.add_argument("--pen")
-    screen_parser.add_argument("--provider", choices=["gemini", "openai"])
     picture_parser = commands.add_parser(
         "picture", help="Trace a picture, from the picture model or a file, into strokes"
     )
@@ -609,15 +517,6 @@ def main() -> None:
     refine_parser.add_argument("--out", help="Default: <strokes>_refined.json next to the sketch")
     refine_parser.add_argument("--pen")
     refine_parser.add_argument("--provider", choices=["gemini", "openai"])
-    guess_parser = commands.add_parser("guess", help="Ask the blind guessers what pictures show, with no arm")
-    guess_parser.add_argument("images", nargs="+")
-    guess_parser.add_argument("--subject", help="Count the first guesses that name it")
-    guess_parser.add_argument("--votes", type=int, help="Default: loop.guess_votes in config.toml")
-    guess_parser.add_argument(
-        "--repeats", type=int, default=1, help="Ask this many times per picture, to see the noise"
-    )
-    guess_parser.add_argument("--provider", choices=["gemini", "openai"])
-    guess_parser.add_argument("--out", help="Also write the guesses to this JSON file")
     args = parser.parse_args()
     if args.command == "run":
         asyncio.run(run(args))
@@ -631,9 +530,6 @@ def main() -> None:
     if args.command == "pen":
         show_or_measure_pen(args)
         return
-    if args.command == "screen":
-        asyncio.run(screen_subjects(args))
-        return
     if args.command == "picture":
         asyncio.run(picture_to_strokes(args))
         return
@@ -642,9 +538,6 @@ def main() -> None:
         return
     if args.command == "refine":
         asyncio.run(refine_sketch(args))
-        return
-    if args.command == "guess":
-        asyncio.run(guess_pages(args))
         return
     if args.command == "corners":
         asyncio.run(mark_corners(args))

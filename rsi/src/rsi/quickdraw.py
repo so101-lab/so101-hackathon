@@ -115,7 +115,7 @@ def fetch(
 ) -> list[dict]:
     """Write each picked doodle as a strokes file and a page, with a contact sheet and an index.
 
-    The strokes files are what `rsi plot` draws. The pages are what `rsi guess` shows the guessers.
+    The strokes files are what `rsi plot` draws. The pages show each doodle as the pen would draw it.
     """
     drawing = config["drawing"]
     width, height = drawing["width_mm"], drawing["height_mm"]

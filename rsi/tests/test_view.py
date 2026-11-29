@@ -17,7 +17,6 @@ from rsi.view import latest_run, make_server, run_state
 
 def _run(tmp_path, rounds=2):
     config = load_config()
-    config["loop"]["subject"] = "cat"
     console = Console()
 
     async def go():
@@ -35,8 +34,8 @@ def test_the_viewer_reads_a_run_from_its_log_folder(tmp_path):
     state = run_state(_run(tmp_path))
     first, second = state["stages"]
     assert (first["title"], first["goal"], first["typed_by"]) == ("Round 1", "draw a cat", "human")
-    assert first["guesses"] == ["fox", "fox", "fox"] and first["subject"] == "cat" and first["named_subject"] == 0
-    assert first["failures"] == ["blot"] and first["next_prompt"] == "round 2 bold lines"
+    assert "guesses" not in first
+    assert first["failures"] == ["blot in round 1", "ears too small"] and first["next_prompt"] == "Round 2: BOLD lines!"
     assert second["goal"] == "round 2 bold lines" and second["typed_by"] == "arm"
     assert first["plan"].startswith("/file/run/round_1/plan.jpg?t=") and first["doing"] is None
     assert "draw" in first["seconds"] and "type" in first["seconds"]

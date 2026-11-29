@@ -1,10 +1,9 @@
-"""Model calls: plan (Hydrogen), blind guesses (Hydrogen), critique and rewrite (Carbon), and an optional score.
+"""Model calls: plan (Hydrogen), critique and rewrite (Carbon), and an optional score.
 
 Gemini is the intended provider; any OpenAI-compatible endpoint (e.g. Neuralwatt) stands in without a Gemini key.
 
-Each call is stateless. The planner sees only the typed goal: the keyboard is its only input.
-The guessers see only the drawing. The scorer sees only the reference and the drawing.
-Neither sees the prompt or the critique.
+Each call is stateless. The planner sees only the goal: the critic's rewritten prompt is its only input.
+The scorer sees only the reference and the drawing, never the prompt or the critique.
 """
 
 import asyncio
@@ -35,12 +34,8 @@ class Plan(BaseModel):
 
 
 class Critique(BaseModel):
-    failures: list[str] = Field(description="Physical failures seen on the page")
+    failures: list[str] = Field(description="What makes the drawing crude or hard to recognise")
     revised_prompt: str
-
-
-class Guess(BaseModel):
-    guesses: list[str] = Field(min_length=1, max_length=3, description="Best guesses, most likely first")
 
 
 class Score(BaseModel):
@@ -145,13 +140,11 @@ class Models:
             "plan": load_prompt("plan", **area, **pen),
             "refine": load_prompt("refine", **area, **pen),
             "picture": (PROMPTS / "picture.md").read_text(),  # filled in with the goal at each call
-            "guess": load_prompt("guess"),
             "critique": load_prompt(
                 loop["critic_prompt"],
-                max_chars=loop["max_prompt_chars"],
                 marker_width_mm=drawing["marker_width_mm"],
                 min_feature_mm=pen["min_feature_mm"],
-                typeable=config["typing"]["typeable"],
+                **area,
             ),
             "score": load_prompt("score"),
         }
@@ -206,26 +199,16 @@ class Models:
         ]
         return await self._json("refine", "planner", contents, Plan)
 
-    async def guess(self, photo_jpeg: bytes, votes: int) -> list[list[str]]:
-        """What `votes` fresh viewers each think the page shows. They see the photo and nothing else."""
-        replies = await asyncio.gather(
-            *(self._json("guess", "guesser", ["Drawing:", (photo_jpeg, JPEG)], Guess) for _ in range(votes))
-        )
-        return [[guess.strip().lower() for guess in reply.guesses] for reply, _ in replies]
-
     async def critique(
-        self, goal: str, intended_jpeg: bytes, photo_jpeg: bytes, guesses: list[list[str]], history: list[str]
+        self, goal: str, intended_jpeg: bytes, photo_jpeg: bytes, history: list[str]
     ) -> tuple[Critique, str]:
         contents = [
-            f"The goal typed into the console: {goal}",
+            f"The goal the planner was given: {goal}",
             "The planned strokes, rendered:",
             (intended_jpeg, JPEG),
             "Photo of what the arm actually drew:",
             (photo_jpeg, JPEG),
         ]
-        if guesses:
-            listed = "; ".join(f"viewer {i}: {', '.join(vote)}" for i, vote in enumerate(guesses, 1))
-            contents.append(f"What fresh viewers, shown only the photo, guessed it shows, best guess first. {listed}")
         if history:
             contents.append("Earlier rounds, oldest first:\n" + "\n".join(history))
         return await self._json("critique", "critic", contents, Critique)
