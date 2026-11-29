@@ -209,6 +209,8 @@ async def run_round(
     async with log.phase("draw"):
         for stroke in sheet_strokes:
             await arm.draw_polyline(stroke)
+    if panels and hasattr(arm, "calibration"):
+        arm.photo_park_xy = (float(full_width), 0.0) if x_offset + panel_width / 2 < full_width / 2 else (0.0, 0.0)
     async with log.phase("photograph"):
         page = await arm.photograph()
     if corners := loop.get("camera_corners"):

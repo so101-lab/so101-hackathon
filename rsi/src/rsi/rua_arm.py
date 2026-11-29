@@ -106,7 +106,15 @@ class RuaArm:
 
     @classmethod
     @asynccontextmanager
-    async def connect(cls, config: dict, backend: dict, console: Console, *, require_keys: bool = True):
+    async def connect(
+        cls,
+        config: dict,
+        backend: dict,
+        console: Console,
+        *,
+        require_keys: bool = True,
+        check_reach: bool = True,
+    ):
         from hebbian_rua import StationClient
         from hebbian_rua.client.contract.station_api import ArmMode
 
@@ -130,7 +138,8 @@ class RuaArm:
                     if not enabled.completed:
                         raise RuntimeError(f"Could not enable the arm: {enabled}")
                 rua_arm = cls(station, lease, arm_name, calibration, config, backend, console, require_keys=require_keys)
-                await rua_arm.check_reach(arm)
+                if check_reach:
+                    await rua_arm.check_reach(arm)
                 yield rua_arm
 
     def _page_pose(self, point: tuple[float, float], height_mm: float = 0.0) -> dict:
@@ -271,16 +280,18 @@ class RuaArm:
                 self.virtual_keyboard.key(char)
 
     async def _park_for_photo(self) -> None:
-        """Move the gripper to a high page corner so the overhead camera has a clear view of the drawing."""
+        """Move the gripper to a high corner away from the active drawing so the overhead camera has a clear view."""
         from hebbian_rua.client.contract.station_api import GraspOrientation
 
         arm = self.station.arm(self.arm_name)
         ori = GraspOrientation.model_validate(self.draw_orientation)
-        for height_mm in (25.0, 15.0, float(self.drawing["lift_mm"])):
-            pose = self._page_pose((0.0, 0.0), height_mm)
-            if _reachable(await arm.preview_pose(pose["position"], ori)):
-                await self._run([(pose, [])])
-                return
+        park_xy = getattr(self, "photo_park_xy", (0.0, 0.0))
+        for xy in (park_xy, (0.0, 0.0)):
+            for height_mm in (25.0, 15.0, float(self.drawing["lift_mm"])):
+                pose = self._page_pose(xy, height_mm)
+                if _reachable(await arm.preview_pose(pose["position"], ori)):
+                    await self._run([(pose, [])])
+                    return
 
     async def photograph(self) -> bytes:
         if not self.camera:
@@ -308,16 +319,28 @@ class RuaArm:
         """Step downward in small increments until the camera sees fresh ink on the paper, then save flat Z."""
         from hebbian_rua.client.contract.station_api import GraspOrientation
 
-        from rsi.page import new_ink_pixels
+        from rsi.page import load_corners, new_ink_pixels, rectify
 
-        cx = self.drawing["width_mm"] / 2.0 - 5.0
-        cy = self.drawing["height_mm"] / 2.0
-        hover_mm = max(start_mm + 12.0, 12.0)
-        observe = self._page_pose((cx, cy), hover_mm)
+        corners = load_corners(ROOT / self.config["backends"].get("real", {}).get("camera_corners", ""))
+        width_mm, height_mm = self.drawing["width_mm"], self.drawing["height_mm"]
+        cx = width_mm / 2.0 - 5.0
+        cy = height_mm / 2.0
         arm = self.station.arm(self.arm_name)
         ori = GraspOrientation.model_validate(self.draw_orientation)
+        obs_xy = (0.0, 0.0) if camera == "overhead" else (cx, cy)
+        observe = self._page_pose(obs_xy, 10.0)
+        for h_mm in (max(start_mm + 10.0, 14.0), 14.0, 10.0, 6.0):
+            cand = self._page_pose(obs_xy, h_mm)
+            if _reachable(await arm.preview_pose(cand["position"], ori)):
+                observe = cand
+                break
         await self._run([(observe, [])])
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(0.5)
+
+        def snap_page(raw_jpeg: bytes) -> bytes:
+            if corners and camera == "overhead":
+                return rectify(raw_jpeg, corners, width_mm, height_mm)
+            return raw_jpeg
 
         dz = start_mm
         while dz >= start_mm - max_drop_mm - 1e-6:
@@ -327,11 +350,11 @@ class RuaArm:
                 await arm.preview_pose(p_end["position"], ori)
             ):
                 raise RuntimeError(f"Reached arm lower limit at z={p_start['position'][2] * 1000:.1f} mm before contact.")
-            before = (await self.station.camera_jpeg(camera)).jpeg
+            before = snap_page((await self.station.camera_jpeg(camera)).jpeg)
             await self._run([(p_start, []), (p_end, []), (observe, [])])
-            await asyncio.sleep(0.3)
-            after = (await self.station.camera_jpeg(camera)).jpeg
-            ink_px = new_ink_pixels(before, after)
+            await asyncio.sleep(0.5)
+            after = snap_page((await self.station.camera_jpeg(camera)).jpeg)
+            ink_px = new_ink_pixels(before, after, margin_frac=0.32, drop=80)
             world_z = p_start["position"][2]
             print(f"z = {world_z * 1000:.1f} mm (dz={dz:+.1f} mm): {ink_px} new dark px", flush=True)
             if ink_px >= ink_threshold_px:

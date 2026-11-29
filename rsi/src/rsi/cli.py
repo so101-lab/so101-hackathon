@@ -20,13 +20,17 @@ BACKENDS = ("mock", "rua-sim", "real")
 
 
 @contextlib.asynccontextmanager
-async def open_arm(backend: str, config: dict, console: Console, *, require_keys: bool = True):
+async def open_arm(
+    backend: str, config: dict, console: Console, *, require_keys: bool = True, check_reach: bool = True
+):
     if backend == "mock":
         yield MockArm(console, config)
         return
     from rsi.rua_arm import RuaArm  # needs the rua extra
 
-    async with RuaArm.connect(config, config["backends"][backend], console, require_keys=require_keys) as arm:
+    async with RuaArm.connect(
+        config, config["backends"][backend], console, require_keys=require_keys, check_reach=check_reach
+    ) as arm:
         yield arm
 
 
@@ -85,9 +89,15 @@ async def run(args: argparse.Namespace) -> None:
         config["loop"]["reference_image"] = args.reference
     if args.planner is not None:
         config["loop"]["planner"] = args.planner
+    from rsi.adapt import panel_bounds
     from rsi.models import Models
 
-    models = Models(config, args.provider or config["models"]["provider"])
+    rounds = args.rounds or config["loop"]["rounds"]
+    model_config = config
+    if args.panels and rounds > 1:
+        _, panel_width = panel_bounds(1, rounds, config["drawing"]["width_mm"])
+        model_config = {**config, "drawing": {**config["drawing"], "width_mm": panel_width}}
+    models = Models(model_config, args.provider or config["models"]["provider"])
     console = Console()
     console.listen_to_stdin()
     first_goal = None
@@ -367,7 +377,7 @@ async def find_pen_contact(args: argparse.Namespace) -> None:
     await console.wait_for_enter(
         f"Put paper under the arm, then press Enter. Stepping down {args.step_mm:.0f} mm at a time using camera '{cam}'."
     )
-    async with open_arm(args.backend, config, console, require_keys=False) as arm:
+    async with open_arm(args.backend, config, console, require_keys=False, check_reach=False) as arm:
         await arm.find_contact(
             cal_path,
             camera=cam,
@@ -419,11 +429,11 @@ def main() -> None:
         "touch", help="Auto-find pen contact height using camera ink feedback and save flat Z"
     )
     touch_parser.add_argument("--backend", choices=("real", "rua-sim"), default="real")
-    touch_parser.add_argument("--camera", default="wrist", help="RUA camera to watch for fresh ink (default: wrist)")
+    touch_parser.add_argument("--camera", default="overhead", help="RUA camera to watch for fresh ink (default: overhead)")
     touch_parser.add_argument("--start-mm", type=float, default=0.0, help="Starting Z offset above current page Z (mm)")
     touch_parser.add_argument("--step-mm", type=float, default=3.0, help="Step downward per probe (mm)")
     touch_parser.add_argument("--max-drop-mm", type=float, default=42.0, help="Maximum total drop before stopping (mm)")
-    touch_parser.add_argument("--threshold", type=int, default=100, help="New dark pixels required to detect ink")
+    touch_parser.add_argument("--threshold", type=int, default=60, help="New dark pixels required to detect ink")
     touch_parser.add_argument("--pen", help="The pen in the gripper. Default: pen.name in config.toml")
     plot_parser = commands.add_parser("plot", help="Draw a strokes file or the test card, with no model")
     plot_parser.add_argument(

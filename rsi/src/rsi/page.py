@@ -64,7 +64,7 @@ def ink_mask(jpeg: bytes) -> np.ndarray:
     return np.asarray(grey, dtype=float) < INK_DARKNESS * np.asarray(paper, dtype=float)
 
 
-def new_ink_pixels(before_jpeg: bytes, after_jpeg: bytes, *, margin_frac: float = 0.2, drop: int = 35) -> int:
+def new_ink_pixels(before_jpeg: bytes, after_jpeg: bytes, *, margin_frac: float = 0.2, drop: int = 65) -> int:
     """Count pixels in the central region that became noticeably darker (fresh ink) between two aligned frames."""
     before = np.asarray(Image.open(io.BytesIO(before_jpeg)).convert("RGB")).min(axis=2).astype(np.int16)
     after = np.asarray(Image.open(io.BytesIO(after_jpeg)).convert("RGB")).min(axis=2).astype(np.int16)
