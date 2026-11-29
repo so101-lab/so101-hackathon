@@ -40,6 +40,8 @@ def _stage(run_dir: Path, directory: Path) -> dict:
     guesses, critique, ink = (_json(directory / name) or {} for name in ("guess.json", "critique.json", "ink.json"))
     score = _json(directory / "score.json") or {}
     timings = _json(directory / "timings.json") or {}
+    adapt = _json(directory / "adapt.json") or {}
+    warp = _json(directory / "warp.json") or {}
     return {
         "goal": _text(directory / "goal.txt"),
         "typed_by": _text(directory / "input_mode.txt"),
@@ -51,6 +53,9 @@ def _stage(run_dir: Path, directory: Path) -> dict:
         "named_subject": guesses.get("named_subject"),
         "subject": guesses.get("subject"),
         "failures": critique.get("failures"),
+        "adapt_notes": adapt.get("notes") or [],
+        "warp_updated": bool(warp.get("updated")),
+        "warp_error_mm": warp.get("mean_error_mm"),
         "next_prompt": _text(directory / "next_prompt.txt"),
         "ink_ratio": ink.get("ink_ratio"),
         "likeness": score.get("likeness"),

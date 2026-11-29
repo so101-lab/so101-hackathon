@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 from rsi.strokes import PIXELS_PER_MM
 
@@ -53,6 +53,26 @@ def rectify(camera_jpeg: bytes, corners: dict, width_mm: float, height_mm: float
     return buffer.getvalue()
 
 
+def crop_overlay(camera_jpeg: bytes, corners: dict, panels: int = 1) -> bytes:
+    """Draw the configured camera crop polygon (and optional panel dividers) onto the camera frame for debugging."""
+    frame = Image.open(io.BytesIO(camera_jpeg)).convert("RGB")
+    clicked_width, clicked_height = corners.get("image_size", frame.size)
+    scale_x, scale_y = frame.width / clicked_width, frame.height / clicked_height
+    pts = [(x * scale_x, y * scale_y) for x, y in corners["corners_px"]]
+    draw = ImageDraw.Draw(frame)
+    draw.polygon(pts, outline=(0, 220, 120), width=3)
+    if panels > 1:
+        bl, br, tr, tl = pts
+        for i in range(1, panels):
+            frac = i / panels
+            bot = (bl[0] + frac * (br[0] - bl[0]), bl[1] + frac * (br[1] - bl[1]))
+            top = (tl[0] + frac * (tr[0] - tl[0]), tl[1] + frac * (tr[1] - tl[1]))
+            draw.line([bot, top], fill=(255, 180, 50), width=2)
+    buffer = io.BytesIO()
+    frame.save(buffer, "JPEG", quality=85)
+    return buffer.getvalue()
+
+
 def ink_mask(jpeg: bytes) -> np.ndarray:
     """True where there is ink. Each pixel is compared with the paper around it, so shadows are not ink.
 
@@ -64,14 +84,24 @@ def ink_mask(jpeg: bytes) -> np.ndarray:
     return np.asarray(grey, dtype=float) < INK_DARKNESS * np.asarray(paper, dtype=float)
 
 
-def new_ink_pixels(before_jpeg: bytes, after_jpeg: bytes, *, margin_frac: float = 0.2, drop: int = 65) -> int:
-    """Count pixels in the central region that became noticeably darker (fresh ink) between two aligned frames."""
+def new_ink_pixels(
+    before_jpeg: bytes,
+    after_jpeg: bytes,
+    *,
+    margin_frac: float = 0.2,
+    drop: int = 65,
+    min_paper: int = 135,
+    max_ink: int = 85,
+) -> int:
+    """Count pixels in the central region that turned from bright paper into genuine dark ink (ignoring grey shadows)."""
     before = np.asarray(Image.open(io.BytesIO(before_jpeg)).convert("RGB")).min(axis=2).astype(np.int16)
     after = np.asarray(Image.open(io.BytesIO(after_jpeg)).convert("RGB")).min(axis=2).astype(np.int16)
     height, width = before.shape
     my, mx = int(height * margin_frac), int(width * margin_frac)
-    diff = before[my : height - my, mx : width - mx] - after[my : height - my, mx : width - mx]
-    return int(np.count_nonzero(diff > drop))
+    b_roi = before[my : height - my, mx : width - mx]
+    a_roi = after[my : height - my, mx : width - mx]
+    fresh = (b_roi > min_paper) & (a_roi < max_ink) & ((b_roi - a_roi) > drop)
+    return int(np.count_nonzero(fresh))
 
 
 def ink_ratio(plan_jpeg: bytes, page_jpeg: bytes) -> dict:

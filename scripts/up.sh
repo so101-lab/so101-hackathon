@@ -45,7 +45,7 @@ window station /tmp "$R/examples/python/.venv/bin/rua serve --profile $R/example
   --work-directory $W --simulator-connect-seconds 120 ${station_flags[*]}${*:+$(printf ' %q' "$@")}"
 until grep -q 'plant sockets are ready' /tmp/so101-station.log 2>/dev/null; do sleep 1; done
 if [ "${KEYBOARD:-1}" = 1 ]; then SIM="$KIT/rsi/scripts/sim_with_keyboard.py"; else SIM="$R/examples/mujoco_sim/run.py"; fi
-window mujoco /tmp "MUJOCO_GL=egl $R/examples/mujoco_sim/.venv/bin/python $SIM --socket-directory $W"
+window mujoco /tmp "MUJOCO_GL=${MUJOCO_GL:-egl} $R/examples/mujoco_sim/.venv/bin/python $SIM --socket-directory $W"
 window viewer "$R" "fnm exec --using 24 -- pnpm start:viewer"
 if [ "${PERCEPTION:-0}" = 1 ]; then
   window perception "$KIT/perception" ".venv/bin/uvicorn server:app --host 0.0.0.0 --port 8800"

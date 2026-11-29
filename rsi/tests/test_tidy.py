@@ -54,3 +54,27 @@ def test_tidy_removes_the_fault_models_corner_blots():
     assert len(tidied) == 3
     assert blots(cat) == 12 and blots(tidied) == 2 * len(tidied)  # only the stroke ends are left
     assert tidy(cat, SETTINGS | {"enabled": False}, 60) == cat
+
+
+def test_tidy_collapses_minute_segments_and_drops_stub_strokes():
+    from rsi.tidy import collapse_short_segments, drop_short_strokes
+
+    jittery = [(0, 0), (2, 1), (4, 0), (20, 0), (22, 1), (20, 20)]
+    cleaned = collapse_short_segments(jittery, min_segment_mm=6.0)
+    assert cleaned == [(0, 0), (20, 0), (20, 20)]
+
+    # Closed shapes stay closed even when tiny near-end points are collapsed.
+    closed = [(0, 0), (20, 0), (20, 20), (2, 1), (0, 0)]
+    cleaned_closed = collapse_short_segments(closed, min_segment_mm=6.0)
+    assert cleaned_closed == [(0, 0), (20, 0), (20, 20), (0, 0)]
+
+    # Stub strokes shorter than min_stroke_mm are dropped, unless every stroke is short.
+    assert drop_short_strokes([[(0, 0), (3, 0)], [(0, 0), (20, 0)]], min_stroke_mm=8.0) == [[(0, 0), (20, 0)]]
+    assert drop_short_strokes([[(0, 0), (2, 0)], [(0, 0), (5, 0)]], min_stroke_mm=8.0) == [[(0, 0), (5, 0)]]
+
+    tidied = tidy(
+        [[(0, 0), (3, 0)], [(10, 10), (12, 11), (30, 10)]],
+        SETTINGS | {"corner_cut_mm": 0.0, "min_segment_mm": 6.0, "min_stroke_mm": 8.0},
+        60,
+    )
+    assert tidied == [[(10, 10), (30, 10)]]

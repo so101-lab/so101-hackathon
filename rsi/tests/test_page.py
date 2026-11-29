@@ -56,3 +56,15 @@ def test_new_ink_pixels_detects_dark_mark_in_center():
     marked.save(b2, "JPEG", quality=90)
     assert new_ink_pixels(b1.getvalue(), b1.getvalue()) == 0
     assert new_ink_pixels(b1.getvalue(), b2.getvalue()) > 100
+
+
+def test_crop_overlay_draws_polygon_without_changing_frame_size():
+    from rsi.page import crop_overlay
+
+    frame = Image.new("RGB", (640, 360), "white")
+    buf = io.BytesIO()
+    frame.save(buf, "JPEG", quality=90)
+    corners = {"corners_px": [[400, 100], [100, 100], [100, 300], [400, 300]], "image_size": [640, 360]}
+    overlaid = crop_overlay(buf.getvalue(), corners, panels=3)
+    out = Image.open(io.BytesIO(overlaid))
+    assert out.size == (640, 360)

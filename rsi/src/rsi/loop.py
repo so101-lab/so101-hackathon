@@ -22,7 +22,7 @@ from rsi.config import PROMPTS, ROOT
 from rsi.console import Console
 from rsi.keyboard import BACKSPACE, ENTER, typeable_text
 from rsi.models import Score
-from rsi.page import ink_ratio, rectify
+from rsi.page import crop_overlay, ink_ratio, rectify
 from rsi.picture import as_png, trace
 from rsi.strokes import Stroke, clip_strokes
 from rsi.tidy import tidy
@@ -206,6 +206,9 @@ async def run_round(
         await console.wait_for_enter("Put a fresh sheet down, then press Enter.")
     if not panels or number == 1:
         arm.new_page()
+    prev_z_mm = getattr(arm, "pen_longer_mm", 0.0)
+    if hasattr(arm, "round_stalls"):
+        arm.round_stalls = 0
     async with log.phase("draw"):
         for stroke in sheet_strokes:
             await arm.draw_polyline(stroke)
@@ -215,6 +218,7 @@ async def run_round(
         page = await arm.photograph()
     if corners := loop.get("camera_corners"):
         log.write("camera.jpg", page)
+        log.write("crop_debug.jpg", crop_overlay(page, corners, total_rounds if panels else 1))
         page = rectify(page, corners, full_width, height)
     if panels:
         log.write("sheet.jpg", page)
@@ -224,7 +228,9 @@ async def run_round(
     log.write("ink.json", ink)
     next_warp, warp_metrics = warp, None
     if corners and warp is not None:
-        next_warp, warp_metrics = update_warp(warp, intended, page, panel_width, height)
+        next_warp, warp_metrics = update_warp(
+            warp, intended, page, panel_width, height, ink_ratio_value=ink["ink_ratio"]
+        )
         log.write("warp.json", warp_metrics)
         if warp_metrics.get("updated"):
             console.show(
@@ -235,6 +241,8 @@ async def run_round(
     if corners:
         adapt = adapt_arm(arm, intended, page, ink, warp_metrics)
         log.write("adapt.json", adapt)
+        if hasattr(arm, "persist_z_shift"):
+            arm.persist_z_shift(getattr(arm, "pen_longer_mm", 0.0) - prev_z_mm)
         if adapt["notes"]:
             console.show("Physical self-correction: " + "; ".join(adapt["notes"]))
     scoring = asyncio.create_task(score_page(log, models, config, page)) if loop["reference_image"] else None
@@ -345,8 +353,14 @@ def contact_sheet(rounds: list[dict]) -> bytes:
         measures = [f"ink {_times(result['ink_ratio'])}"]
         if result["likeness"] is not None:
             measures += [f"likeness {result['likeness']}", f"lines {result['line_quality']}"]
-        draw.text((x + 10, 8), f"Round {result['round']}: {guessed}", fill="black", font_size=22)
-        draw.text((x + 10, 36), ", ".join(measures), fill="black", font_size=18)
+        font_sz = 14 if photo.width < 220 else 22
+        sub_sz = 12 if photo.width < 220 else 18
+        max_chars = max(12, int((photo.width - 14) / (font_sz * 0.55)))
+        headline = f"R{result['round']}: {guessed}" if photo.width < 220 else f"Round {result['round']}: {guessed}"
+        if len(headline) > max_chars:
+            headline = headline[: max_chars - 1] + "…"
+        draw.text((x + 6, 8), headline, fill="black", font_size=font_sz)
+        draw.text((x + 6, 34), ", ".join(measures), fill="black", font_size=sub_sz)
         x += photo.width
     buffer = io.BytesIO()
     sheet.save(buffer, "JPEG", quality=90)

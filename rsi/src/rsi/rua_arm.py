@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from rsi.arm import render_page
-from rsi.calibration import KeyMap, PageFrame, key_positions, paper_plane
+from rsi.calibration import KeyMap, PageFrame, fit_plane_z, key_positions, paper_plane, taught_page_size_mm
 from rsi.config import ROOT
 from rsi.console import Console
 from rsi.keyboard import BACKSPACE, ENTER, key_centres
@@ -28,7 +28,7 @@ KEY_RESIDUAL_WARNING_M = 0.003
 MAX_SEQUENCE_ATTEMPTS = 40
 MAX_EXEC_RETRIES = 4
 SEQUENCE_TIMEOUT_S = 40.0
-STALL_EASE_MM = 1.5
+STALL_EASE_MM = 0.7
 MAX_AUTO_EASE_MM = 6.0
 NEEDS_STOP = re.compile(r"Waypoint (\d+) requires a stop or reversal")
 
@@ -103,6 +103,8 @@ class RuaArm:
         self.drawn: list[Stroke] = []
         self.extra_stops = 0  # waypoints RUA would not pass through, made into stops
         self._auto_ease_mm = 0.0  # automatic Z lift added if pen friction stalls a stroke
+        self.round_stalls = 0  # friction stalls / timeouts observed in the current round
+        self._cal_path = ROOT / backend["calibration"] if backend.get("calibration") else None
 
     @classmethod
     @asynccontextmanager
@@ -185,6 +187,51 @@ class RuaArm:
         if unreachable:
             raise RuntimeError(f"Out of reach in this orientation: {', '.join(sorted(unreachable))}")
 
+    async def fit_reachable_area(
+        self,
+        taught_w_mm: float,
+        taught_h_mm: float,
+        *,
+        margin_mm: float = 5.0,
+        step_mm: float = 5.0,
+        min_mm: float = 40.0,
+    ) -> dict[str, float | list[float]]:
+        """Find the largest reachable (width_mm, height_mm, offset_mm) inside the taught page corners."""
+        from hebbian_rua.client.contract.station_api import GraspOrientation
+
+        arm = self.station.arm(self.arm_name)
+        ori = GraspOrientation.model_validate(self.draw_orientation)
+        lift = float(self.drawing["lift_mm"])
+        ox, oy = margin_mm, margin_mm
+        w = max(min_mm, float(int((taught_w_mm - 2 * margin_mm) // step_mm) * step_mm))
+        h = max(min_mm, float(int((taught_h_mm - 2 * margin_mm) // step_mm) * step_mm))
+
+        async def ok(x: float, y: float) -> bool:
+            for z in (0.0, lift):
+                pos = self.calibration.page.to_world(ox + x, oy + y, z + self.pen_longer_mm)
+                if not _reachable(await arm.preview_pose(pos, ori)):
+                    return False
+            return True
+
+        while w >= min_mm and h >= min_mm:
+            c00, cw0, c0h, cwh = await ok(0, 0), await ok(w, 0), await ok(0, h), await ok(w, h)
+            if c00 and cw0 and c0h and cwh:
+                return {"width_mm": int(round(w)), "height_mm": int(round(h)), "offset_mm": [int(round(ox)), int(round(oy))]}
+            if not c00:
+                ox += step_mm
+                oy += step_mm
+                w -= step_mm
+                h -= step_mm
+            else:
+                if not cw0 or (not cwh and w >= h):
+                    w -= step_mm
+                if not c0h or (not cwh and h > w):
+                    h -= step_mm
+        raise RuntimeError(
+            f"Could not find a reachable area >= {min_mm:.0f}x{min_mm:.0f} mm inside the taught corners "
+            f"({taught_w_mm:.0f}x{taught_h_mm:.0f} mm). Move the paper closer to the arm and reteach."
+        )
+
     def _move(self, step: tuple[dict, list[dict]]):
         from hebbian_rua.client.contract.station_api import ActionSequenceMove
 
@@ -215,7 +262,22 @@ class RuaArm:
                     timeout=SEQUENCE_TIMEOUT_S,
                 )
             except TimeoutError:
-                print(f"Action sequence timed out after {SEQUENCE_TIMEOUT_S:.0f}s; skipping remaining step.", flush=True)
+                try:
+                    await self.lease.stop_arm(self.arm_name)
+                    await asyncio.sleep(0.3)
+                except Exception:
+                    pass
+                self.round_stalls += 2
+                if allow_ease and self._auto_ease_mm + STALL_EASE_MM <= MAX_AUTO_EASE_MM:
+                    self.pen_longer_mm += STALL_EASE_MM
+                    self._auto_ease_mm += STALL_EASE_MM
+                    print(
+                        f"Action sequence timed out (pen pressure?): stopped arm and easing pen height +{STALL_EASE_MM:.1f} mm "
+                        f"(total longer_mm={self.pen_longer_mm:.1f} mm)",
+                        flush=True,
+                    )
+                else:
+                    print(f"Action sequence timed out after {SEQUENCE_TIMEOUT_S:.0f}s; stopped arm and skipping remaining step.", flush=True)
                 return
             if isinstance(record.phase, ActionSequenceCompleted):
                 return
@@ -242,6 +304,7 @@ class RuaArm:
             steps = steps[step:]
             steps[0] = (steps[0][0], [])
             if allow_ease and same_step_fails >= 2 and self._auto_ease_mm + STALL_EASE_MM <= MAX_AUTO_EASE_MM:
+                self.round_stalls += 1
                 self.pen_longer_mm += STALL_EASE_MM
                 self._auto_ease_mm += STALL_EASE_MM
                 steps = [self._raise_step_z(s, STALL_EASE_MM) for s in steps]
@@ -306,28 +369,44 @@ class RuaArm:
     def new_page(self) -> None:
         self.drawn = []
 
-    async def find_contact(
+    def persist_z_shift(self, dz_mm: float) -> None:
+        """Save an incremental Z adjustment (in mm) to the calibration file on disk so future runs start in the sweet spot."""
+        if not self._cal_path or not self._cal_path.is_file() or abs(dz_mm) < 1e-6:
+            return
+        raw = json.loads(self._cal_path.read_text())
+        if "page" not in raw:
+            return
+        for corner in PAGE_CORNERS:
+            if corner in raw["page"]:
+                raw["page"][corner][2] = round(float(raw["page"][corner][2]) + dz_mm * 1e-3, 6)
+        self._cal_path.write_text(json.dumps(raw, indent=2))
+
+    async def _probe_contact_at(
         self,
-        cal_path: Path,
+        xy: tuple[float, float],
         *,
-        camera: str = "wrist",
-        start_mm: float = 0.0,
-        step_mm: float = 3.0,
-        max_drop_mm: float = 42.0,
-        ink_threshold_px: int = 100,
-    ) -> float:
-        """Step downward in small increments until the camera sees fresh ink on the paper, then save flat Z."""
+        camera: str,
+        start_mm: float,
+        step_mm: float,
+        max_drop_mm: float,
+        ink_threshold_px: int,
+        use_corners: bool = True,
+    ) -> tuple[float, float, float]:
+        """Step downward at page point `xy` until fresh ink appears; return world (x, y, z) at contact."""
         from hebbian_rua.client.contract.station_api import GraspOrientation
 
         from rsi.page import load_corners, new_ink_pixels, rectify
 
-        corners = load_corners(ROOT / self.config["backends"].get("real", {}).get("camera_corners", ""))
+        corners = (
+            load_corners(ROOT / self.config["backends"].get("real", {}).get("camera_corners", ""))
+            if use_corners
+            else None
+        )
         width_mm, height_mm = self.drawing["width_mm"], self.drawing["height_mm"]
-        cx = width_mm / 2.0 - 5.0
-        cy = height_mm / 2.0
+        cx, cy = xy
         arm = self.station.arm(self.arm_name)
         ori = GraspOrientation.model_validate(self.draw_orientation)
-        obs_xy = (0.0, 0.0) if camera == "overhead" else (cx, cy)
+        obs_xy = (float(width_mm), 0.0) if (camera == "overhead" and cx < width_mm / 2.0) else (0.0, 0.0) if camera == "overhead" else (cx, cy)
         observe = self._page_pose(obs_xy, 10.0)
         for h_mm in (max(start_mm + 10.0, 14.0), 14.0, 10.0, 6.0):
             cand = self._page_pose(obs_xy, h_mm)
@@ -345,27 +424,78 @@ class RuaArm:
         dz = start_mm
         while dz >= start_mm - max_drop_mm - 1e-6:
             p_start = self._page_pose((cx, cy), dz)
-            p_end = self._page_pose((cx + 10.0, cy), dz)
+            p_end = self._page_pose((min(width_mm, cx + 10.0), cy), dz)
             if not _reachable(await arm.preview_pose(p_start["position"], ori)) or not _reachable(
                 await arm.preview_pose(p_end["position"], ori)
             ):
                 raise RuntimeError(f"Reached arm lower limit at z={p_start['position'][2] * 1000:.1f} mm before contact.")
             before = snap_page((await self.station.camera_jpeg(camera)).jpeg)
-            await self._run([(p_start, []), (p_end, []), (observe, [])])
+            try:
+                await self._run([(p_start, []), (p_end, []), (observe, [])])
+            except RuntimeError:
+                # A stall during downward probing means the pen hit the table: back off gently and record contact.
+                wx, wy, world_z = p_start["position"]
+                relieved_z = world_z + 0.002
+                print(
+                    f"({cx:.0f}, {cy:.0f}) resistance at z = {world_z * 1000:.1f} mm -> backing off +2.0 mm",
+                    flush=True,
+                )
+                return (wx, wy, relieved_z)
             await asyncio.sleep(0.5)
             after = snap_page((await self.station.camera_jpeg(camera)).jpeg)
-            ink_px = new_ink_pixels(before, after, margin_frac=0.32, drop=80)
-            world_z = p_start["position"][2]
-            print(f"z = {world_z * 1000:.1f} mm (dz={dz:+.1f} mm): {ink_px} new dark px", flush=True)
+            ink_px = new_ink_pixels(before, after, margin_frac=0.05, drop=65)
+            wx, wy, world_z = p_start["position"]
+            print(f"({cx:.0f}, {cy:.0f}) z = {world_z * 1000:.1f} mm (dz={dz:+.1f} mm): {ink_px} new dark px", flush=True)
             if ink_px >= ink_threshold_px:
-                raw = json.loads(cal_path.read_text())
-                for corner in PAGE_CORNERS:
-                    raw["page"][corner][2] = world_z
-                cal_path.write_text(json.dumps(raw, indent=2))
-                print(f"Contact found! Saved flat Z = {world_z * 1000:.1f} mm to {cal_path}", flush=True)
-                return world_z
+                # Back off half a step (at least 0.5 mm) so the saved Z is a light kiss rather than buried in the paper.
+                relief_m = max(0.0005, 0.5e-3 * step_mm)
+                return (wx, wy, world_z + relief_m)
             dz -= step_mm
-        raise RuntimeError(f"No ink seen after dropping {max_drop_mm:.0f} mm.")
+        raise RuntimeError(f"No ink seen at ({cx:.0f}, {cy:.0f}) after dropping {max_drop_mm:.0f} mm.")
+
+    async def find_contact(
+        self,
+        cal_path: Path,
+        *,
+        camera: str = "wrist",
+        start_mm: float = 0.0,
+        step_mm: float = 3.0,
+        max_drop_mm: float = 42.0,
+        ink_threshold_px: int = 100,
+        plane: bool = False,
+        use_corners: bool = True,
+    ) -> float:
+        """Step downward until the camera sees fresh ink on the paper, then save flat or 3-point tilted Z."""
+        width_mm, height_mm = self.drawing["width_mm"], self.drawing["height_mm"]
+        if plane:
+            probe_points = [
+                (round(width_mm * 0.15, 1), round(height_mm * 0.2, 1)),
+                (round(width_mm * 0.78, 1), round(height_mm * 0.2, 1)),
+                (round(width_mm * 0.45, 1), round(height_mm * 0.8, 1)),
+            ]
+        else:
+            probe_points = [(width_mm / 2.0 - 5.0, height_mm / 2.0)]
+
+        samples: list[tuple[float, float, float]] = []
+        for xy in probe_points:
+            samples.append(
+                await self._probe_contact_at(
+                    xy,
+                    camera=camera,
+                    start_mm=start_mm,
+                    step_mm=step_mm,
+                    max_drop_mm=max_drop_mm,
+                    ink_threshold_px=ink_threshold_px,
+                    use_corners=use_corners,
+                )
+            )
+        raw = json.loads(cal_path.read_text())
+        raw["page"] = fit_plane_z(samples, raw["page"])
+        cal_path.write_text(json.dumps(raw, indent=2))
+        zs_mm = [round(raw["page"][c][2] * 1000, 1) for c in PAGE_CORNERS]
+        kind = "tilted plane" if plane else "flat"
+        print(f"Contact found! Saved {kind} Z = {zs_mm} mm to {cal_path}", flush=True)
+        return float(sum(s[2] for s in samples) / len(samples))
 
 
 async def teach(path: Path, key_names: list[str], layout_name: str, *, page_only: bool = False) -> None:

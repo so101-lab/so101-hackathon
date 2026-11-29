@@ -27,6 +27,31 @@ def _without_repeats(stroke: Stroke) -> Stroke:
     return [point for point, _ in itertools.groupby(stroke)]
 
 
+def collapse_short_segments(stroke: Stroke, min_segment_mm: float) -> Stroke:
+    """Drop intermediate waypoints closer than `min_segment_mm` so the pen never stalls on minute corrections."""
+    if min_segment_mm <= 0 or len(stroke) <= 2:
+        return stroke
+    closed = math.dist(stroke[0], stroke[-1]) <= CLOSED_MM
+    kept = [stroke[0]]
+    for point in stroke[1:-1]:
+        if math.dist(kept[-1], point) >= min_segment_mm:
+            kept.append(point)
+    end = stroke[0] if closed else stroke[-1]
+    if len(kept) >= 2 and math.dist(kept[-1], end) < min_segment_mm:
+        kept[-1] = end
+    elif math.dist(kept[-1], end) > 0:
+        kept.append(end)
+    return kept
+
+
+def drop_short_strokes(strokes: list[Stroke], min_stroke_mm: float) -> list[Stroke]:
+    """Drop strokes shorter than `min_stroke_mm` (which only blot in place), keeping the longest if all are short."""
+    if min_stroke_mm <= 0 or not strokes:
+        return strokes
+    kept = [s for s in strokes if stroke_length(s) >= min_stroke_mm]
+    return kept if kept else [max(strokes, key=stroke_length)]
+
+
 def merge(strokes: list[Stroke], gap_mm: float) -> list[Stroke]:
     """Join strokes whose ends are within `gap_mm`, closest pair first: one pen-down in place of two."""
     strokes = [list(s) for s in strokes]
@@ -108,6 +133,10 @@ def tidy(strokes: list[Stroke], settings: dict, corner_stop_degrees: float) -> l
         return strokes
     strokes = [s for s in map(_without_repeats, strokes) if len(s) >= 2 and stroke_length(s) > 0]
     strokes = merge(strokes, settings["merge_mm"])
+    if (min_seg := settings.get("min_segment_mm", 0.0)) > 0:
+        strokes = [s for s in (collapse_short_segments(s, min_seg) for s in strokes) if len(s) >= 2 and stroke_length(s) > 0]
+    if (min_len := settings.get("min_stroke_mm", 0.0)) > 0:
+        strokes = drop_short_strokes(strokes, min_len)
     if settings["corner_cut_mm"] > 0:  # moving a seam off its corner only pays when that corner is then rounded
         strokes = [round_corners(reloop(s), corner_stop_degrees, settings["corner_cut_mm"]) for s in strokes]
     return sort(strokes) if settings["sort"] else strokes

@@ -100,3 +100,65 @@ def test_load_calibration_allows_page_only_and_skips_key_reach(tmp_path):
 
     with pytest.raises(RuntimeError, match="No keyboard keys"):
         RuaArm(None, None, "arm", cal, config, backend, Console(), require_keys=True)
+
+
+def test_fit_plane_z_recovers_tilted_page_and_falls_back_to_flat():
+    from rsi.calibration import fit_plane_z
+
+    corners = {
+        "origin": [0.10, 0.00, 0.05],
+        "x_corner": [0.24, 0.00, 0.05],
+        "y_corner": [0.10, 0.08, 0.05],
+    }
+    # True plane: z = 0.060 + 0.02 * x - 0.03 * y
+    samples = [
+        (0.12, 0.02, 0.060 + 0.02 * 0.12 - 0.03 * 0.02),
+        (0.22, 0.02, 0.060 + 0.02 * 0.22 - 0.03 * 0.02),
+        (0.15, 0.07, 0.060 + 0.02 * 0.15 - 0.03 * 0.07),
+    ]
+    fitted = fit_plane_z(samples, corners)
+    for name, pt in corners.items():
+        expected_z = 0.060 + 0.02 * pt[0] - 0.03 * pt[1]
+        assert fitted[name][2] == pytest.approx(expected_z, abs=1e-6)
+
+    flat = fit_plane_z([(0.15, 0.04, 0.065)], corners)
+    assert all(flat[name][2] == pytest.approx(0.065) for name in corners)
+
+    # An outlier probe 17 mm too low is clamped instead of creating a steep Z cliff.
+    outlier = fit_plane_z([(0.12, 0.02, 0.064), (0.22, 0.02, 0.063), (0.15, 0.07, 0.047)], corners, max_tilt_mm=4.0)
+    assert all(0.059 <= outlier[name][2] <= 0.067 for name in corners)
+
+
+def test_taught_page_size_and_fit_reachable_area(tmp_path):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    from rsi.calibration import taught_page_size_mm
+    from rsi.config import load_config
+    from rsi.console import Console
+    from rsi.rua_arm import RuaArm, load_calibration
+
+    page = {"origin": [0.10, 0.00, 0.05], "x_corner": [0.28, 0.00, 0.05], "y_corner": [0.10, 0.12, 0.05]}
+    w_mm, h_mm = taught_page_size_mm(page)
+    assert (w_mm, h_mm) == (pytest.approx(180.0), pytest.approx(120.0))
+
+    cal_path = tmp_path / "real.json"
+    cal_path.write_text(json.dumps({"page": page}))
+    cal = load_calibration(cal_path, "ansi-75")
+    config = load_config()
+    backend = config["backends"]["real"]
+
+    # Fake RUA arm whose reach ends at x <= 0.255 m (155 mm from origin) and y <= 0.095 m (95 mm from origin).
+    from hebbian_rua.client.contract.station_api import PreviewRefused, ProjectedPoseOutcome
+
+    class FakeArm:
+        async def preview_pose(self, position, _orientation):
+            if position[0] <= 0.255 + 1e-6 and position[1] <= 0.095 + 1e-6:
+                return SimpleNamespace(outcome=ProjectedPoseOutcome.model_construct(within_tolerance=True))
+            return PreviewRefused.model_construct()
+
+    station = SimpleNamespace(arm=lambda _name: FakeArm())
+    arm = RuaArm(station, None, "arm", cal, config, backend, Console(), require_keys=False)
+    fitted = asyncio.run(arm.fit_reachable_area(w_mm, h_mm, margin_mm=5.0))
+    assert fitted == {"width_mm": 150, "height_mm": 90, "offset_mm": [5, 5]}

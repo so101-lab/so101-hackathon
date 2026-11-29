@@ -41,8 +41,14 @@ def backend_config(backend: str, pen: str | None = None, camera: str | None = No
     settings = config["backends"].get(backend, {})
     if camera is not None and backend in config["backends"]:
         settings["camera"] = camera
-    for section in ("loop", "drawing", "pen"):
+    for section in ("loop", "drawing", "pen", "tidy"):
         config[section] |= settings.get(section, {})
+    if cal_file := settings.get("calibration"):
+        cal_path = ROOT / cal_file
+        if cal_path.is_file():
+            cal_data = json.loads(cal_path.read_text())
+            if cal_drawing := cal_data.get("drawing"):
+                config["drawing"] |= cal_drawing
     if corners_file := settings.get("camera_corners"):
         config["loop"]["camera_corners"] = load_corners(ROOT / corners_file)
         if config["loop"]["camera_corners"] is None:
@@ -385,7 +391,107 @@ async def find_pen_contact(args: argparse.Namespace) -> None:
             step_mm=args.step_mm,
             max_drop_mm=args.max_drop_mm,
             ink_threshold_px=args.threshold,
+            plane=args.plane,
         )
+
+
+async def setup_real(args: argparse.Namespace) -> None:
+    """All-in-one real-arm paper registration: teach corners -> auto-fit reachable area -> level Z -> mark camera crop."""
+    import webbrowser
+
+    from rsi.calibration import taught_page_size_mm
+    from rsi.page import crop_overlay
+    from rsi.rua_arm import teach
+
+    backend = args.backend
+    config = backend_config(backend, args.pen, args.camera)
+    cal_path = ROOT / config["backends"][backend]["calibration"]
+    cam = args.camera or config["backends"][backend].get("camera") or "overhead"
+    typing = config["typing"]
+
+    if not args.skip_teach:
+        print("\n=== Step 1/4: Teach 3 corners of the paper ===", flush=True)
+        await teach(cal_path, typing["taught_keys"], typing["layout"], page_only=True)
+
+    raw = json.loads(cal_path.read_text())
+    taught_w, taught_h = taught_page_size_mm(raw["page"])
+    print(f"\n=== Step 2/4: Auto-fitting reachable drawing area (taught {taught_w:.0f} x {taught_h:.0f} mm) ===", flush=True)
+    console = Console()
+    console.listen_to_stdin()
+    async with open_arm(backend, config, console, require_keys=False, check_reach=False) as arm:
+        fitted = await arm.fit_reachable_area(taught_w, taught_h, margin_mm=args.margin_mm)
+    raw["drawing"] = fitted
+    cal_path.write_text(json.dumps(raw, indent=2))
+    print(
+        f"Fitted reachable area: {fitted['width_mm']} x {fitted['height_mm']} mm "
+        f"(offset {fitted['offset_mm']} mm) -> saved to {cal_path}",
+        flush=True,
+    )
+
+    config = backend_config(backend, args.pen, args.camera)
+    if not args.skip_touch:
+        print("\n=== Step 3/4: Auto-leveling Z plane (3-point touch probe) ===", flush=True)
+        await console.wait_for_enter("Put a sheet down for the 3-point Z probe, then press Enter.")
+        async with open_arm(backend, config, console, require_keys=False, check_reach=False) as arm:
+            await arm.find_contact(
+                cal_path,
+                camera=cam,
+                start_mm=args.start_mm,
+                step_mm=args.step_mm,
+                max_drop_mm=args.max_drop_mm,
+                ink_threshold_px=args.threshold,
+                plane=True,
+                use_corners=False,
+            )
+        # Re-fit reachable area at the newly leveled Z plane so lift_mm stays in reach.
+        raw = json.loads(cal_path.read_text())
+        config = backend_config(backend, args.pen, args.camera)
+        async with open_arm(backend, config, console, require_keys=False, check_reach=False) as arm:
+            fitted = await arm.fit_reachable_area(taught_w, taught_h, margin_mm=args.margin_mm)
+        raw["drawing"] = fitted
+        cal_path.write_text(json.dumps(raw, indent=2))
+        print(
+            f"Confirmed reachable area at leveled Z: {fitted['width_mm']} x {fitted['height_mm']} mm "
+            f"(offset {fitted['offset_mm']} mm)",
+            flush=True,
+        )
+
+    print("\n=== Step 4/4: Marking 4 drawing-area corners for camera crop ===", flush=True)
+    config = backend_config(backend, args.pen, args.camera)
+    width, height, tick = config["drawing"]["width_mm"], config["drawing"]["height_mm"], 10
+    ticks = [
+        [(tick, 0), (0, 0), (0, tick)],
+        [(width - tick, 0), (width, 0), (width, tick)],
+        [(width, height - tick), (width, height), (width - tick, height)],
+        [(0, height - tick), (0, height), (tick, height)],
+    ]
+    await console.wait_for_enter("Put a fresh sheet down (or keep this one), then press Enter to mark the 4 corners.")
+    async with open_arm(backend, config, console, require_keys=False) as arm:
+        for stroke in ticks:
+            await arm.draw_polyline(stroke)
+        frame = await arm.photograph()
+
+    out = ROOT / "calibration" / "camera_frame.jpg"
+    out.write_bytes(frame)
+    downloads_out = Path.home() / "Downloads" / "camera_frame.jpg"
+    if downloads_out.parent.is_dir():
+        downloads_out.write_bytes(frame)
+
+    corners_html = ROOT / "scripts" / "page_corners.html"
+    webbrowser.open(corners_html.as_uri())
+    console.show(
+        f"Saved {out} (and {downloads_out}).\n"
+        f"In the browser ({corners_html}), load camera_frame.jpg, click the 4 drawn corner ticks "
+        f"({', '.join(CORNER_ORDER)}), and save as calibration/camera.json."
+    )
+    await console.wait_for_enter("Press Enter after saving calibration/camera.json to verify the crop.")
+    corners = load_corners(ROOT / config["backends"][backend]["camera_corners"])
+    if corners:
+        debug_path = ROOT / "calibration" / "crop_debug.jpg"
+        debug_path.write_bytes(crop_overlay(frame, corners, panels=config["loop"]["rounds"]))
+        console.show(f"Verified calibration/camera.json! Saved crop preview to {debug_path}. Ready for `rsi run`.")
+    else:
+        console.show("calibration/camera.json not found yet — save it from page_corners.html before running `rsi run`.")
 
 
 def main() -> None:
@@ -430,11 +536,29 @@ def main() -> None:
     )
     touch_parser.add_argument("--backend", choices=("real", "rua-sim"), default="real")
     touch_parser.add_argument("--camera", default="overhead", help="RUA camera to watch for fresh ink (default: overhead)")
-    touch_parser.add_argument("--start-mm", type=float, default=0.0, help="Starting Z offset above current page Z (mm)")
-    touch_parser.add_argument("--step-mm", type=float, default=3.0, help="Step downward per probe (mm)")
-    touch_parser.add_argument("--max-drop-mm", type=float, default=42.0, help="Maximum total drop before stopping (mm)")
-    touch_parser.add_argument("--threshold", type=int, default=60, help="New dark pixels required to detect ink")
+    touch_parser.add_argument("--start-mm", type=float, default=8.0, help="Starting Z offset above current page Z (mm)")
+    touch_parser.add_argument("--step-mm", type=float, default=2.0, help="Step downward per probe (mm)")
+    touch_parser.add_argument("--max-drop-mm", type=float, default=30.0, help="Maximum total drop before stopping (mm)")
+    touch_parser.add_argument("--threshold", type=int, default=12, help="New dark pixels required to detect ink")
+    touch_parser.add_argument(
+        "--plane",
+        action="store_true",
+        help="Probe 3 spaced points on the sheet and fit a tilted Z plane instead of a single flat Z",
+    )
     touch_parser.add_argument("--pen", help="The pen in the gripper. Default: pen.name in config.toml")
+    setup_parser = commands.add_parser(
+        "setup", help="All-in-one paper calibration: teach corners, auto-fit reach, level Z plane, mark camera corners"
+    )
+    setup_parser.add_argument("--backend", choices=("real", "rua-sim"), default="real")
+    setup_parser.add_argument("--camera", help="Override the backend's RUA camera name")
+    setup_parser.add_argument("--pen", help="The pen in the gripper. Default: pen.name in config.toml")
+    setup_parser.add_argument("--margin-mm", type=float, default=5.0, help="Margin inside the taught corners (mm)")
+    setup_parser.add_argument("--skip-teach", action="store_true", help="Reuse existing taught corners in calibration")
+    setup_parser.add_argument("--skip-touch", action="store_true", help="Skip the 3-point Z plane probe")
+    setup_parser.add_argument("--start-mm", type=float, default=8.0, help="Starting Z offset for touch probe (mm)")
+    setup_parser.add_argument("--step-mm", type=float, default=2.0, help="Step downward per probe (mm)")
+    setup_parser.add_argument("--max-drop-mm", type=float, default=30.0, help="Maximum total drop (mm)")
+    setup_parser.add_argument("--threshold", type=int, default=12, help="New dark pixels required to detect ink")
     plot_parser = commands.add_parser("plot", help="Draw a strokes file or the test card, with no model")
     plot_parser.add_argument(
         "strokes", nargs="?", help="JSON list of strokes, each a list of [x, y] in drawing-area mm"
@@ -527,6 +651,9 @@ def main() -> None:
         return
     if args.command == "touch":
         asyncio.run(find_pen_contact(args))
+        return
+    if args.command == "setup":
+        asyncio.run(setup_real(args))
         return
     from rsi.rua_arm import teach
 

@@ -64,18 +64,25 @@ def adapt_arm(arm, plan_jpeg: bytes, page_jpeg: bytes, ink: dict, warp_metrics: 
 
     if hasattr(arm, "pen_longer_mm") and ratio is not None:
         dz = 0.0
-        if ratio < 0.35:
-            dz = -2.0
-            notes.append(f"faint/missing ink ({ratio:.2f}x) -> lower pen {dz:+.1f} mm")
-        elif ratio < 0.70:
-            dz = -1.0
-            notes.append(f"light ink ({ratio:.2f}x) -> lower pen {dz:+.1f} mm")
-        elif ratio > 1.85:
-            dz = 1.0
+        stalls = getattr(arm, "round_stalls", 0)
+        if ratio > 1.85:
+            dz = 1.2
             notes.append(f"heavy ink/blotting ({ratio:.2f}x) -> raise pen {dz:+.1f} mm")
+        elif ratio > 1.38 or (stalls >= 1 and ratio > 1.05) or (stray > 0.03 and ratio > 1.15):
+            dz = 0.7
+            notes.append(f"excess pen pressure ({ratio:.2f}x ink) -> raise pen {dz:+.1f} mm")
+        elif ratio < 0.15:
+            dz = -1.2 if stalls == 0 else -0.6
+            notes.append(f"almost no ink ({ratio:.2f}x) -> lower pen {dz:+.1f} mm")
+        elif ratio < 0.45:
+            dz = -1.0 if stalls == 0 else -0.4
+            notes.append(f"faint/missing ink ({ratio:.2f}x) -> lower pen {dz:+.1f} mm")
+        elif ratio < 0.72 and stalls == 0:
+            dz = -0.5
+            notes.append(f"light ink ({ratio:.2f}x) -> lower pen {dz:+.1f} mm")
         if dz != 0.0:
-            new_z = max(-MAX_Z_SHIFT_MM, min(MAX_Z_SHIFT_MM, arm.pen_longer_mm + dz))
-            changes["pen_longer_mm"] = round(new_z, 2)
+            new_z = round(max(-MAX_Z_SHIFT_MM, min(MAX_Z_SHIFT_MM, arm.pen_longer_mm + dz)), 2)
+            changes["pen_longer_mm"] = new_z
             arm.pen_longer_mm = new_z
 
     if hasattr(arm, "drawing") and stray > 0.012:

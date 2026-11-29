@@ -39,3 +39,16 @@ def test_warp_learns_to_cancel_shift_and_squish_across_rounds():
     assert errors[0] > 2.5
     assert errors[1] < errors[0] * 0.6
     assert errors[2] < 1.2
+
+
+def test_warp_skips_update_on_faint_or_partial_ink():
+    config = load_config()
+    config["drawing"]["width_mm"] = 130
+    config["drawing"]["height_mm"] = 75
+    plan_jpeg = render_page(STAR, config)
+    warp = Warp.identity()
+
+    unchanged, metrics = update_warp(warp, plan_jpeg, plan_jpeg, 130.0, 75.0, ink_ratio_value=0.35)
+    assert unchanged == warp
+    assert metrics["updated"] is False
+    assert "partial ink" in metrics["reason"]

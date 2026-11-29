@@ -27,9 +27,10 @@
   .who { color: var(--dim); font-size: 0.8em; margin-top: 3px; }
   .pictures { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
   figure { margin: 0; }
-  figure img, figure .empty { width: 100%; aspect-ratio: 14 / 9; border-radius: 6px; background: white; display: block; object-fit: contain; }
+  figure img, figure .empty { width: 100%; height: 185px; border-radius: 6px; background: #101319; display: block; object-fit: contain; }
   figure .empty { background: #20242d; }
   figcaption { color: var(--dim); font-size: 0.78em; margin-top: 3px; }
+  .adapt { color: var(--hot); font-size: 0.85em; margin: 0; padding-left: 1.1em; }
   .guesses { display: flex; flex-wrap: wrap; gap: 8px; min-height: 2.2em; }
   .guess { font-size: 1.15em; font-weight: 600; padding: 4px 14px; border-radius: 999px; background: #262b36; border: 1px solid var(--line); }
   .guess.right { background: #153a25; border-color: var(--good); color: var(--good); }
@@ -107,6 +108,17 @@
       card.append(el("div", "label", "Gemini's critique"));
       const list = el("ul");
       for (const failure of data.failures.slice(0, 4)) list.append(el("li", null, failure));
+      card.append(list);
+    }
+
+    const physical = (data.adapt_notes || []).slice();
+    if (data.warp_updated && data.warp_error_mm != null) {
+      physical.push(`kinematic warp updated (${data.warp_error_mm.toFixed(1)} mm error)`);
+    }
+    if (physical.length) {
+      card.append(el("div", "label", "Arm self-correction"));
+      const list = el("ul", "adapt");
+      for (const note of physical) list.append(el("li", null, note));
       card.append(list);
     }
 

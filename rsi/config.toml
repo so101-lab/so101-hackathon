@@ -5,10 +5,10 @@ timeout_seconds = 240          # per model call; Carbon's first token can take ~
 attempts = 3                   # a call that times out, fails or returns a reply off the schema is made again
 
 [models.gemini]
-planner = "gemini-4-hydrogen"
+planner = "gemini-4-neon"
 illustrator = "gemini-nano-banana-2.1"   # the picture planner's model. The name is from Google's image docs
                                # (27 Nov); check at the briefing whether a Gemini 4 picture model is offered
-guesser = "gemini-4-hydrogen"  # fast: it runs before the critique, and several times
+guesser = "gemini-4-neon"      # fast & accurate: runs before the critique, and several times
 critic = "gemini-4-carbon"
 scorer = "gemini-4-carbon"
 
@@ -80,6 +80,8 @@ press_mm = 0.5
 [tidy]
 enabled = true
 merge_mm = 2.0                 # join strokes whose ends are this close: one pen-down in place of two
+min_segment_mm = 0.0           # drop intermediate points closer than this so the pen does not stick and blot
+min_stroke_mm = 0.0            # drop tiny stub strokes shorter than this (keeps longest stroke as fallback)
 corner_cut_mm = 0.0            # > 0 rounds sharp corners to within this of the corner. Off: on the RUA sim it added
                                # stops and nearly doubled the drawing time (tidy.py)
 sort = true                    # order the strokes to shorten travel in the air
@@ -131,5 +133,6 @@ camera = "overhead"            # the RUA camera name of the overhead webcam
 camera_corners = "calibration/camera.json"   # the drawing area's corners in the camera frame (`rsi corners`)
 virtual_keyboard = false
 loop = { new_sheet_pause = true }
-drawing = { width_mm = 130, height_mm = 75, offset_mm = [20, 5], waypoint_spacing_mm = 20, lift_mm = 14, point_to_point = true }
+drawing = { width_mm = 130, height_mm = 75, offset_mm = [20, 5], waypoint_spacing_mm = 16, lift_mm = 14, point_to_point = true }
+tidy = { min_segment_mm = 6.0, min_stroke_mm = 8.0 }
 pen = { longer_mm = 0.0 }

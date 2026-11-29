@@ -61,6 +61,47 @@ class KeyMap:
     row_step: np.ndarray
 
 
+def taught_page_size_mm(page: dict[str, list[float]]) -> tuple[float, float]:
+    """Width (+x) and height (+y) in millimetres spanned by the three taught page corners."""
+    origin = np.asarray(page["origin"], dtype=float)
+    x_corner = np.asarray(page["x_corner"], dtype=float)
+    y_corner = np.asarray(page["y_corner"], dtype=float)
+    return (
+        float(np.linalg.norm(x_corner - origin) * 1000.0),
+        float(np.linalg.norm(y_corner - origin) * 1000.0),
+    )
+
+
+def fit_plane_z(
+    samples: list[tuple[float, float, float]],
+    corners: dict[str, list[float]],
+    *,
+    max_tilt_mm: float = 4.0,
+) -> dict[str, list[float]]:
+    """Fit a tilted Z plane `z(x, y) = a*x + b*y + c` to probed world points, clamping outlier tilt."""
+    if not samples:
+        raise ValueError("Need at least one Z contact sample")
+    zs = np.array([z for _, _, z in samples], dtype=float)
+    median_z = float(np.median(zs))
+    max_tilt_m = max_tilt_mm * MM
+    if len(samples) < 3:
+        return {k: [p[0], p[1], median_z] for k, p in corners.items()}
+    # Clamp outlier probe samples before fitting so one bad touch cannot create a steep Z cliff.
+    clamped_zs = np.clip(zs, median_z - max_tilt_m, median_z + max_tilt_m)
+    design = np.array([[x, y, 1.0] for x, y, _ in samples], dtype=float)
+    if np.linalg.matrix_rank(design) < 3:
+        return {k: [p[0], p[1], median_z] for k, p in corners.items()}
+    coeffs, *_ = np.linalg.lstsq(design, clamped_zs, rcond=None)
+    return {
+        k: [
+            p[0],
+            p[1],
+            float(np.clip(coeffs[0] * p[0] + coeffs[1] * p[1] + coeffs[2], median_z - max_tilt_m, median_z + max_tilt_m)),
+        ]
+        for k, p in corners.items()
+    }
+
+
 def key_positions(taught: dict[str, list[float]], layout_centres: dict[str, tuple[float, float]]) -> KeyMap:
     """Every key's world centre from taught keys (4 corners recommended) and the layout's key centres in u.
 

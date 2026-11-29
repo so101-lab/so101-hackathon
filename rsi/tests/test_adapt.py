@@ -45,12 +45,21 @@ def test_stray_ink_and_adapt_arm_compensate_z_lift_and_speed():
 
     arm = SimpleNamespace(pen_longer_mm=0.0, drawing={"lift_mm": 12.0}, max_joint_speed=0.5)
     result = adapt_arm(arm, plan, page_with_stray, {"ink_ratio": 2.2}, {"mean_error_mm": 4.8})
-    assert arm.pen_longer_mm == 1.0
+    assert arm.pen_longer_mm == 1.2
     assert arm.drawing["lift_mm"] == 14.0
     assert arm.max_joint_speed == 0.42
     assert len(result["notes"]) == 3
 
-    # Faint ink lowers pen Z.
-    arm_faint = SimpleNamespace(pen_longer_mm=0.0, drawing={"lift_mm": 14.0}, max_joint_speed=0.5)
+    # Moderate excess pressure (1.5x ink) raises pen by +0.7 mm.
+    arm_heavy = SimpleNamespace(pen_longer_mm=0.0, drawing={"lift_mm": 14.0}, max_joint_speed=0.5)
+    adapt_arm(arm_heavy, plan, plan, {"ink_ratio": 1.5}, {"mean_error_mm": 1.0})
+    assert arm_heavy.pen_longer_mm == 0.7
+
+    # Faint ink lowers pen Z (-1.0 mm), and near-zero ink (0.05x) still lowers cautiously even after a stall.
+    arm_faint = SimpleNamespace(pen_longer_mm=0.0, round_stalls=0, drawing={"lift_mm": 14.0}, max_joint_speed=0.5)
     adapt_arm(arm_faint, plan, plan, {"ink_ratio": 0.2}, {"mean_error_mm": 1.0})
-    assert arm_faint.pen_longer_mm == -2.0
+    assert arm_faint.pen_longer_mm == -1.0
+
+    arm_air = SimpleNamespace(pen_longer_mm=1.5, round_stalls=1, drawing={"lift_mm": 14.0}, max_joint_speed=0.5)
+    adapt_arm(arm_air, plan, plan, {"ink_ratio": 0.05}, {"mean_error_mm": 1.0})
+    assert arm_air.pen_longer_mm == 0.9
