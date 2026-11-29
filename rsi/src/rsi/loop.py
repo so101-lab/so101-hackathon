@@ -16,6 +16,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+from rsi.adapt import adapt_arm, crop_panel, panel_bounds
 from rsi.arm import Arm, render_page
 from rsi.config import PROMPTS, ROOT
 from rsi.console import Console
@@ -175,42 +176,53 @@ async def run_round(
     history: list[str],
     *,
     warp: Warp | None = None,
+    panels: bool = False,
+    total_rounds: int = 1,
 ) -> dict:
     """Everything up to the critique. A reference score may still be running on return: see `finish_round`."""
     drawing, loop = config["drawing"], config["loop"]
+    full_width, height = drawing["width_mm"], drawing["height_mm"]
+    x_offset, panel_width = panel_bounds(number, total_rounds, full_width) if panels else (0.0, full_width)
+    round_config = {**config, "drawing": {**drawing, "width_mm": panel_width}} if panels else config
+
     log = RoundLog(run_dir / f"round_{number}")
     log.write("goal.txt", goal)
     log.write("input_mode.txt", input_mode)
 
     async with log.phase("plan"):
-        strokes = await planned_strokes(goal, models, config, log)
+        strokes = await planned_strokes(goal, models, round_config, log)
     log.write("strokes_planned.json", strokes)
     strokes = tidy(strokes, config["tidy"], drawing["corner_split_degrees"])
     log.write("strokes.json", strokes)
-    intended = render_page(strokes, config)
+    intended = render_page(strokes, round_config)
     log.write("plan.jpg", intended)
 
-    commanded = warp.apply_strokes(strokes, drawing["width_mm"], drawing["height_mm"]) if warp else strokes
+    commanded = warp.apply_strokes(strokes, panel_width, height) if warp else strokes
     if warp and warp != Warp.identity():
         log.write("strokes_commanded.json", commanded)
+    sheet_strokes = [[(x + x_offset, y) for x, y in stroke] for stroke in commanded] if panels else commanded
 
-    if loop["new_sheet_pause"]:
+    if loop["new_sheet_pause"] and (not panels or number == 1):
         await console.wait_for_enter("Put a fresh sheet down, then press Enter.")
-    arm.new_page()
+    if not panels or number == 1:
+        arm.new_page()
     async with log.phase("draw"):
-        for stroke in commanded:
+        for stroke in sheet_strokes:
             await arm.draw_polyline(stroke)
     async with log.phase("photograph"):
         page = await arm.photograph()
     if corners := loop.get("camera_corners"):
         log.write("camera.jpg", page)
-        page = rectify(page, corners, drawing["width_mm"], drawing["height_mm"])
+        page = rectify(page, corners, full_width, height)
+    if panels:
+        log.write("sheet.jpg", page)
+        page = crop_panel(page, x_offset, panel_width, height)
     log.write("page.jpg", page)
     ink = ink_ratio(intended, page)
     log.write("ink.json", ink)
-    next_warp = warp
+    next_warp, warp_metrics = warp, None
     if corners and warp is not None:
-        next_warp, warp_metrics = update_warp(warp, intended, page, drawing["width_mm"], drawing["height_mm"])
+        next_warp, warp_metrics = update_warp(warp, intended, page, panel_width, height)
         log.write("warp.json", warp_metrics)
         if warp_metrics.get("updated"):
             console.show(
@@ -218,12 +230,11 @@ async def run_round(
                 f"(scale {warp_metrics['measured_scale']}, shift {warp_metrics['measured_shift_mm']} mm) "
                 f"-> compensating next round."
             )
-    if corners and ink["ink_ratio"] is not None and ink["ink_ratio"] < 0.08 and hasattr(arm, "pen_longer_mm"):
-        arm.pen_longer_mm -= 2.0
-        console.show(
-            f"Almost no ink detected (ratio {ink['ink_ratio']:.2f}x): lowering pen by 2.0 mm "
-            f"(longer_mm={arm.pen_longer_mm:.1f} mm) for the next round."
-        )
+    if corners:
+        adapt = adapt_arm(arm, intended, page, ink, warp_metrics)
+        log.write("adapt.json", adapt)
+        if adapt["notes"]:
+            console.show("Physical self-correction: " + "; ".join(adapt["notes"]))
     scoring = asyncio.create_task(score_page(log, models, config, page)) if loop["reference_image"] else None
 
     try:
@@ -351,6 +362,7 @@ async def run_loop(
     paste: bool,
     first_goal: str | None,
     resume: bool = False,
+    panels: bool = False,
 ) -> list[dict]:
     """Round 1's goal comes from a human at the keyboard, or is typed by the arm when `first_goal` is given.
 
@@ -396,7 +408,20 @@ async def run_loop(
             goal, input_mode = await next_goal(console, arm, first_goal, paste, check_keys)
 
         history = [history_line(earlier) for earlier in results]
-        result = await run_round(number, goal, input_mode, run_dir, arm, console, models, config, history, warp=warp)
+        result = await run_round(
+            number,
+            goal,
+            input_mode,
+            run_dir,
+            arm,
+            console,
+            models,
+            config,
+            history,
+            warp=warp,
+            panels=panels,
+            total_rounds=rounds,
+        )
         if result.get("warp") is not None:
             warp = result["warp"]
         results.append(result)

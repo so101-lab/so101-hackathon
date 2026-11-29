@@ -108,6 +108,7 @@ async def run(args: argparse.Namespace) -> None:
             paste=paste,
             first_goal=first_goal,
             resume=bool(args.resume),
+            panels=args.panels,
         )
     console.show(f"Logs: {run_dir}")
 
@@ -395,6 +396,11 @@ def main() -> None:
         "--planner", choices=["strokes", "picture"], help="picture: a picture model draws, code traces it"
     )
     run_parser.add_argument("--paste", action="store_true", help="Paste each next goal instead of typing it")
+    run_parser.add_argument(
+        "--panels",
+        action="store_true",
+        help="Split the sheet into N equal side-by-side panels (1 per round) on a single page",
+    )
     run_parser.add_argument("--camera", help="Override the backend's RUA camera name (pass '' to skip camera)")
     run_parser.add_argument(
         "--type-first", metavar="FILE", help="The arm types this file's text as round 1's goal (stage version)"
