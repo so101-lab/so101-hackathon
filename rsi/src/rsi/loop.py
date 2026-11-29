@@ -25,6 +25,7 @@ from rsi.page import ink_ratio, rectify
 from rsi.picture import as_png, trace
 from rsi.strokes import Stroke, clip_strokes
 from rsi.tidy import tidy
+from rsi.warp import Warp, update_warp
 
 
 class RoundLog:
@@ -172,6 +173,8 @@ async def run_round(
     models,
     config: dict,
     history: list[str],
+    *,
+    warp: Warp | None = None,
 ) -> dict:
     """Everything up to the critique. A reference score may still be running on return: see `finish_round`."""
     drawing, loop = config["drawing"], config["loop"]
@@ -187,11 +190,15 @@ async def run_round(
     intended = render_page(strokes, config)
     log.write("plan.jpg", intended)
 
+    commanded = warp.apply_strokes(strokes, drawing["width_mm"], drawing["height_mm"]) if warp else strokes
+    if warp and warp != Warp.identity():
+        log.write("strokes_commanded.json", commanded)
+
     if loop["new_sheet_pause"]:
         await console.wait_for_enter("Put a fresh sheet down, then press Enter.")
     arm.new_page()
     async with log.phase("draw"):
-        for stroke in strokes:
+        for stroke in commanded:
             await arm.draw_polyline(stroke)
     async with log.phase("photograph"):
         page = await arm.photograph()
@@ -201,6 +208,16 @@ async def run_round(
     log.write("page.jpg", page)
     ink = ink_ratio(intended, page)
     log.write("ink.json", ink)
+    next_warp = warp
+    if corners and warp is not None:
+        next_warp, warp_metrics = update_warp(warp, intended, page, drawing["width_mm"], drawing["height_mm"])
+        log.write("warp.json", warp_metrics)
+        if warp_metrics.get("updated"):
+            console.show(
+                f"Arm kinematics learned: mean ink error {warp_metrics['mean_error_mm']:.1f} mm "
+                f"(scale {warp_metrics['measured_scale']}, shift {warp_metrics['measured_shift_mm']} mm) "
+                f"-> compensating next round."
+            )
     if corners and ink["ink_ratio"] is not None and ink["ink_ratio"] < 0.08 and hasattr(arm, "pen_longer_mm"):
         arm.pen_longer_mm -= 2.0
         console.show(
@@ -235,6 +252,7 @@ async def run_round(
         "photo": page,
         "log": log,
         "scoring": scoring,
+        "warp": next_warp,
     }
 
 
@@ -365,6 +383,7 @@ async def run_loop(
             (run_dir / "pen.json").write_text(json.dumps(config["pen"], indent=2))
         shutil.copytree(PROMPTS, run_dir / "prompts")
 
+    warp = Warp.identity()
     for number in range(len(results) + 1, rounds + 1):
         if goal is None and results:
             previous = results[-1]
@@ -377,7 +396,9 @@ async def run_loop(
             goal, input_mode = await next_goal(console, arm, first_goal, paste, check_keys)
 
         history = [history_line(earlier) for earlier in results]
-        result = await run_round(number, goal, input_mode, run_dir, arm, console, models, config, history)
+        result = await run_round(number, goal, input_mode, run_dir, arm, console, models, config, history, warp=warp)
+        if result.get("warp") is not None:
+            warp = result["warp"]
         results.append(result)
         goal = None
         try:

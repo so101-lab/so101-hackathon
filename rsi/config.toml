@@ -131,5 +131,5 @@ camera = "overhead"            # the RUA camera name of the overhead webcam
 camera_corners = "calibration/camera.json"   # the drawing area's corners in the camera frame (`rsi corners`)
 virtual_keyboard = false
 loop = { new_sheet_pause = true }
-drawing = { width_mm = 130, height_mm = 75, offset_mm = [20, 5], waypoint_spacing_mm = 20, lift_mm = 10, point_to_point = true }
+drawing = { width_mm = 130, height_mm = 75, offset_mm = [20, 5], waypoint_spacing_mm = 20, lift_mm = 14, point_to_point = true }
 pen = { longer_mm = 0.0 }

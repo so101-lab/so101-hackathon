@@ -27,7 +27,7 @@ PAGE_CORNER_HINTS = {
 KEY_RESIDUAL_WARNING_M = 0.003
 MAX_SEQUENCE_ATTEMPTS = 40
 MAX_EXEC_RETRIES = 4
-SEQUENCE_TIMEOUT_S = 25.0
+SEQUENCE_TIMEOUT_S = 40.0
 STALL_EASE_MM = 1.5
 MAX_AUTO_EASE_MM = 6.0
 NEEDS_STOP = re.compile(r"Waypoint (\d+) requires a stop or reversal")
@@ -207,7 +207,6 @@ class RuaArm:
                 )
             except TimeoutError:
                 print(f"Action sequence timed out after {SEQUENCE_TIMEOUT_S:.0f}s; skipping remaining step.", flush=True)
-                await self.lease.arm(self.arm_name).stop()
                 return
             if isinstance(record.phase, ActionSequenceCompleted):
                 return

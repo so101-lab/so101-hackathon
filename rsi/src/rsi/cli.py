@@ -68,8 +68,11 @@ async def mark_corners(args: argparse.Namespace) -> None:
         frame = await arm.photograph()
     out = ROOT / "calibration" / "camera_frame.jpg"
     out.write_bytes(frame)
+    downloads_out = Path.home() / "Downloads" / "camera_frame.jpg"
+    if downloads_out.parent.is_dir():
+        downloads_out.write_bytes(frame)
     console.show(
-        f"Saved {out}. Open scripts/page_corners.html, load that frame, click the four tick corners "
+        f"Saved {out} (and {downloads_out}). Open scripts/page_corners.html, load that frame, click the four tick corners "
         f"({', '.join(CORNER_ORDER)}), and save the result as calibration/camera.json."
     )
 
