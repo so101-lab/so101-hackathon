@@ -1,0 +1,25 @@
+[project]
+name = "fusion"
+version = "0.1.0"
+description = "Depth from the top and wrist cameras, fused into voxels around the SO-101 in Rerun."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy>=2.0",
+    "pyorbbecsdk2>=2.1",
+    "pyrealsense2>=2.55",
+    "rerun-sdk==0.44.0",
+]
+
+[project.scripts]
+fusion = "fusion.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

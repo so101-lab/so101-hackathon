@@ -1,0 +1,33 @@
+# Frames: base_link is the arm's base (+X forward, +Y left, +Z up, metres).
+# Camera clouds are in the optical frame: +X right, +Y down, +Z out of the lens.
+
+station = "http://127.0.0.1:8792"
+# The SO-101 model the station's joint names refer to, relative to this file.
+urdf = "../vendor/rua/examples/python/.venv/share/hebbian-robot-use/robots/so101/robot.urdf"
+rate_hz = 5.0
+voxel_m = 0.01
+min_points_per_voxel = 3
+
+[workspace]  # base_link box the voxels are cropped to
+min = [-0.10, -0.40, -0.02]
+max = [0.50, 0.40, 0.45]
+
+[top]
+enabled = true
+# UNCALIBRATED: a hand guess for a camera diagonally in front of the arm. Measure and edit.
+position = [0.45, 0.30, 0.40]   # lens centre in base_link
+look_at = [0.15, 0.00, 0.00]    # the point the lens is aimed at
+near_m = 0.15
+far_m = 1.20
+stride = 2                      # keep every n-th pixel in each direction
+
+[wrist]
+enabled = true
+# UNCALIBRATED: the optical frame on the gripper link. Only meaningful with the real arm connected;
+# on the sim the joints are the sim's, not where the camera is.
+link = "gripper_link"
+xyz = [0.0, -0.05, 0.03]
+rpy_deg = [0.0, 0.0, 0.0]
+near_m = 0.07
+far_m = 0.50
+stride = 2
