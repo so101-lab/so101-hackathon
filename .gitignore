@@ -1,9 +1,14 @@
 vendor/
+fusion/
 .venv*/
 .env
 __pycache__/
 *.jpg
 runs/
+# Local table/camera/pen calibrations specific to a physical setup
+rsi/calibration/real.json
+rsi/calibration/camera.json
+rsi/calibration/pen.json
 # Downloads that can be fetched again: Quick, Draw! doodles, and MediaPipe saved beside the air-trace page
 rsi/reference/quickdraw/
 rsi/scripts/tasks-vision/

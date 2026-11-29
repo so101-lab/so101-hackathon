@@ -71,21 +71,20 @@ The event provides one SO-101 per team and nothing else.
 - [ ] A screen or a second laptop for the viewer (`rsi view`), and an HDMI or USB-C display adapter for the stage.
 
 **Machines and power**
-- [ ] The Mac, set up before leaving: repo cloned, `uv sync --extra rua` done, `.env` filled in, and one mock run finished.
-- [ ] The Aftershock and both chargers.
-- [ ] An Ethernet cable and a USB-C Ethernet adapter for the Mac (see "Mac ↔ Aftershock" below).
+- [ ] The controller laptop, set up before leaving: repo cloned, `uv sync --extra rua` done, `.env` filled in, and one mock run finished.
+- [ ] A GPU host (optional, for the perception server) and chargers.
+- [ ] An Ethernet cable and USB-C Ethernet adapter (see "Direct Ethernet link" below).
 - [ ] A USB hub, spare USB-C and USB-A cables, a power strip and an extension cord.
 - [ ] For air tracing without Wi-Fi: MediaPipe saved beside `rsi/scripts/air_trace.html` (its first comment says how).
 
 **Small things**
 - [ ] A ruler or calipers: key travel, pen length, line width.
 - [ ] Scissors, a cutter, and wipes for ink on the table or the keys.
-- [ ] Photo ID: the organisers may check that everyone is 18 or older.
 
 ## The kit: station, sim and perception
 
-The Mac runs the RUA agent loop and drives the arm. The Aftershock (RTX 5090 Laptop, 24 GB) is the GPU perception
-server and the backup that can run everything.
+The controller machine runs the RUA agent loop and drives the arm. An optional CUDA GPU host runs the perception
+server.
 
 ### Layout
 
@@ -111,7 +110,7 @@ uv sync --project vendor/rua/examples/python --locked
 ln -s ../examples/python/.venv/share/hebbian-robot-use/robots/so101 vendor/rua/robots/so101
 
 # Perception env. transformers 4.52.4 as GraspMolmo's own setup.py pins; 4.57 breaks Molmo's KV cache.
-# SAM2 pulls PyPI torch (2.15.0+cu132 on 2026-11-24): fine on driver 580 (the 5090). On driver 570 (Coder) add
+# SAM2 pulls PyPI torch (2.15.0+cu132 on 2026-11-24): fine on driver 580. On driver 570 add
 #   --index-url https://download.pytorch.org/whl/cu128 --reinstall-package torch --reinstall-package torchvision torch torchvision
 cd perception && uv venv -p 3.12 .venv
 uv pip install -p .venv/bin/python "transformers==4.52.4" accelerate einops pillow fastapi "uvicorn[standard]" \
@@ -155,18 +154,18 @@ vendor/rua/examples/python/.venv/bin/python perception/perceive_agent.py \
 RUA's viewer (3D arm from live joint state, manual control, agent, recordings): build once with Node 24 and
 pnpm 12.16.1 (`cd vendor/rua && pnpm install --frozen-lockfile && pnpm build`), then in tmux
 `cd vendor/rua && set -a && . ../../.env && set +a && pnpm start:viewer` and open <http://127.0.0.1:8793/viewer/>
-(from the Mac: `ssh -N -L 8793:127.0.0.1:8793 aftershock`). Live video in it needs LiveKit; snapshots don't.
+(or via SSH tunnel: `ssh -N -L 8793:127.0.0.1:8793 <station-host>`). Live video in it needs LiveKit; snapshots don't.
 
-Watch the cameras live: open `scripts/watch.html` in a browser on the station machine; from the Mac, first
-`ssh -N -L 8792:127.0.0.1:8792 aftershock` (the station only listens on localhost). Record a run:
+Watch the cameras live: open `scripts/watch.html` in a browser on the station machine; remotely, first
+`ssh -N -L 8792:127.0.0.1:8792 <station-host>` (the station only listens on localhost). Record a run:
 `scripts/record_camera.sh [sim_overview|sim_wrist] [out.mp4]` (into `runs/`), then Ctrl-C, or `kill` if it runs in the background.
 
 Run RUA scripts from outside `vendor/rua`: inside it, the source `hebbian_rua/` shadows the installed wheel.
 After a few hours idle the station drops the simulated arm (`ArmRecoveryEnded`): rerun `scripts/up.sh`.
 
-### Mac ↔ Aftershock without venue Wi-Fi
+### Direct Ethernet link without venue Wi-Fi
 
-Direct Ethernet cable (USB-C Ethernet adapter on the Mac). On the Aftershock, once:
+Direct Ethernet cable between the controller and GPU host. On the GPU host, once:
 
 ```sh
 sudo nmcli connection add type ethernet ifname enp131s0 con-name hackathon-direct \
@@ -174,9 +173,9 @@ sudo nmcli connection add type ethernet ifname enp131s0 con-name hackathon-direc
 sudo nmcli connection up hackathon-direct
 ```
 
-The Mac gets a 10.42.0.x address by DHCP. Server: `http://10.42.0.1:8800`. Travel router instead: both join
-its network, use the Aftershock's address from `ip -br addr`. Tailscale needs internet to set up connections,
+The controller gets a 10.42.0.x address by DHCP. Server: `http://10.42.0.1:8800`. Travel router instead: both join
+its network and use the GPU host's address from `ip -br addr`. Tailscale needs internet to set up connections,
 so don't rely on it at the venue.
 
-On the Mac, set `PERCEPTION_URL=http://10.42.0.1:8800` in `.env` so `perceive_agent.py` reaches the server.
+On the controller, set `PERCEPTION_URL=http://10.42.0.1:8800` in `.env` so `perceive_agent.py` reaches the server.
 The perception server has no authentication. Run it only on the direct link or the travel router.
