@@ -126,6 +126,18 @@ The positions go into `calibration/real.json`. Every other key is derived from a
 - **Typing repeats the orientation you hold while teaching the keys.** The stylus nub sits off the jaw axis, so the nub, not the marker, has to lead onto the key. Hold it the same way on all four keys.
 - **Reach is limited.** In the sim, a downward tool reaches a ring about 13 to 27 cm from the base axis, so the drawing area is 140 × 90 mm, not A4. The Keyboards section below has the layout that fits a page and a keyboard into it. `scripts/reach_map.py` prints the reachable grid for a given yaw and height. `scripts/time_arm.py` times one stroke and one typed phrase on either RUA backend.
 
+## Drawing on the real arm
+
+The real arm draws one joint move per waypoint (`point_to_point = true` under `[backends.real]`), so each move can be timed, retried and learned from. Three things in `rua_arm.py` and `deadband.py` keep the pen moving:
+
+- **Slow with the pen down.** The station (0.1.5) re-plans a move when a joint trails its command, and a re-planned move can freeze part-way and never finish: the pen then rests in one spot and blots. It only re-plans for joints measured above 0.1 rad/s, so `rua.draw_joint_speed` stays at 0.09. Travel in the air keeps `rua.max_joint_speed`.
+- **A watchdog on every move.** A move that outlasts its travel time by 3 s is stopped and sent again. The stroke carries on from the same waypoint, so no segment is lost. A freeze is not pen pressure and never changes the pen height.
+- **Dead-band compensation.** The servos hold with proportional gain only, so each joint stops short of its command by an amount that depends on the way it last travelled. Uncompensated, the pen lags every target by 4 to 9 mm and rides 2 to 4 mm higher or lower with the stroke's direction. The arm swings each joint both ways above the page before its first stroke, learns each joint's resting error from the station's joint feedback, and leads every command by it. `rua.deadband_compensation = false` turns it off.
+
+The pen height is raised only when the station reports that the arm settled short of a pen-down target (0.5 mm a time), and by the ink measure between rounds (`adapt.py`). A round with an abandoned stroke adapts nothing.
+
+`scripts/trace_freezes.py` reads the station's controller trace and lists the holds and each joint's resting error.
+
 ## Keyboards
 
 `typing.layout` names the keyboard (`keyboard.py`). The real key map and the sim keyboard are both built from it.
@@ -306,6 +318,7 @@ Each `round_N/` folder holds:
 | `ink.json`, `guess.json` | The ink on the page against the plan's; the blind guesses and how many name the subject |
 | `critique.json`, `next_prompt.txt`, `score.json` | The raw critique, the prompt the arm types next, and the reference score if there is one |
 | `timings.json` | Wall-clock start and end of each phase, for lining up with the phone footage |
+| `arm.json` | Real arm only: pen jams, station freezes, abandoned strokes, the pen height, and each joint's learned resting error |
 
 ## Layout
 

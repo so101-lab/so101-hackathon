@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from rsi.arm import render_page
-from rsi.calibration import KeyMap, PageFrame, fit_plane_z, key_positions, paper_plane, taught_page_size_mm
+from rsi.calibration import KeyMap, PageFrame, fit_plane_z, key_positions, paper_plane
 from rsi.config import ROOT
 from rsi.console import Console
 from rsi.deadband import JointDeadband

@@ -117,8 +117,9 @@ def test_stroke_that_cannot_continue_is_abandoned_with_the_pen_lifted(arm):
 
 
 def test_lead_that_would_pass_a_joint_limit_falls_back_to_the_plain_target(arm):
-    lead = lambda target: [angle + 0.5 for angle in target]  # noqa: E731
-    arm.deadband = SimpleNamespace(start_from=lambda _: None, command=lead, observe=lambda *_: None)
+    arm.deadband = SimpleNamespace(
+        start_from=lambda _: None, command=lambda target: [angle + 0.5 for angle in target], observe=lambda *_: None
+    )
     arm.station.joint_limit = 0.3
     asyncio.run(arm._goto({"position": [0.05, 0.05, 0.0], "orientation": {}}))
     assert arm.station.sent == [[0.55, 0.55, 0.5], [0.05, 0.05, 0.0]]  # refused with the lead, then sent plain
