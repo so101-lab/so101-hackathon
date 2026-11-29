@@ -27,6 +27,7 @@ PAGE_CORNER_HINTS = {
 KEY_RESIDUAL_WARNING_M = 0.003
 MAX_SEQUENCE_ATTEMPTS = 40
 MAX_EXEC_RETRIES = 4
+SEQUENCE_TIMEOUT_S = 25.0
 STALL_EASE_MM = 1.5
 MAX_AUTO_EASE_MM = 6.0
 NEEDS_STOP = re.compile(r"Waypoint (\d+) requires a stop or reversal")
@@ -199,7 +200,15 @@ class RuaArm:
 
         steps, exec_retries, same_step_fails = list(steps), 0, 0
         for _ in range(MAX_SEQUENCE_ATTEMPTS):
-            record = await self.lease.arm(self.arm_name).run_action_sequence([self._move(step) for step in steps])
+            try:
+                record = await asyncio.wait_for(
+                    self.lease.arm(self.arm_name).run_action_sequence([self._move(step) for step in steps]),
+                    timeout=SEQUENCE_TIMEOUT_S,
+                )
+            except TimeoutError:
+                print(f"Action sequence timed out after {SEQUENCE_TIMEOUT_S:.0f}s; skipping remaining step.", flush=True)
+                await self.lease.arm(self.arm_name).stop()
+                return
             if isinstance(record.phase, ActionSequenceCompleted):
                 return
             failure = getattr(record.phase, "failure", None)
@@ -242,9 +251,13 @@ class RuaArm:
         lift = self.drawing["lift_mm"]
         start, end = points_mm[0], points_mm[-1]
         steps = [(self._page_pose(start, lift), []), (self._page_pose(start), [])]
+        point_to_point = self.drawing.get("point_to_point", False)
         for piece in split_at_corners(points_mm, self.drawing["corner_split_degrees"]):
             dense = densify(piece, self.drawing["waypoint_spacing_mm"])
-            steps.append((self._page_pose(dense[-1]), [self._page_pose(p) for p in dense[1:-1]]))
+            if point_to_point:
+                steps.extend((self._page_pose(p), []) for p in dense[1:])
+            else:
+                steps.append((self._page_pose(dense[-1]), [self._page_pose(p) for p in dense[1:-1]]))
         steps.append((self._page_pose(end, lift), []))
         try:
             await self._run(steps, allow_ease=True)
